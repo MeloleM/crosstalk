@@ -9,7 +9,7 @@ import { claim, requeue, watchInboxes, log, markDelivered } from './store.js';
 import { postToClaude, render } from './deliver.js';
 import { hasWatchers, fireWatchers } from './threads.js';
 
-const VERSION = '0.5.1';
+const VERSION = '0.6.0';
 const SUPPORTED = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
 
 const INSTRUCTIONS = `crosstalk connects you with AI coding-agent sessions running on this machine in other harnesses (Claude Code, Antigravity/Gemini, OpenCode, Codex) and in other folders.
@@ -38,6 +38,7 @@ const TOOLS = [
       expects_reply: { type: 'string', enum: ['open', 'once', 'none'], description: '"none" for FYIs/acks (recipient is told not to answer), "once" for one answer, "open" (default) for a conversation.' },
       files: { type: 'array', items: { type: 'string' }, description: 'Paths of local files the recipient should read (relative paths are resolved against your working directory).' },
       notify_when_idle: { type: 'boolean', description: 'Also send you one notification when each recipient finishes its turn.' },
+      priority: { type: 'string', enum: ['wake', 'quiet'], description: '"wake" starts a turn in an idle recipient; "quiet" never wakes anyone and arrives with their next turn. Default: wake for direct messages, quiet for expects_reply="none" and for #channel posts that don\'t @mention the recipient.' },
       wait_seconds: { type: 'number', description: 'Seconds to wait for confirmation that the message was picked up (0-60, default 10).' },
       allow_keystrokes: { type: 'boolean', description: 'Only for a "pid:N" address of a session without crosstalk: type the text into its console window. Off by default.' },
     } },
@@ -118,7 +119,10 @@ function startClaudeReceiver() {
     if (busy || !self) return;
     busy = true;
     try {
-      for (const m of claim(self.id)) {
+      // Quiet mail is posted only while the session is already busy, so it is
+      // read between tool calls instead of starting a turn of its own.
+      const busyNow = claudeSessionById(self.sessionId)?.status === 'busy';
+      for (const m of claim(self.id, { includeQuiet: busyNow })) {
         try { await postToClaude(socket, token, render(m)); markDelivered(self.id, m, 'claude-socket'); log('delivered', m.id, '->', self.name, 'via claude pipe'); } catch (e) {
           log('claude delivery failed', m.id, e.message);
           requeue(self.id, m, e);
@@ -204,12 +208,12 @@ async function callTool(name, args = {}, meta) {
       const r = await sendMessage({ from: me, to: args.to, text: args.message,
         waitSeconds: args.wait_seconds ?? 10, allowKeystrokes: !!args.allow_keystrokes,
         replyTo: args.reply_to || null, expectsReply: args.expects_reply || 'open',
-        files: args.files || [], notifyWhenIdle: !!args.notify_when_idle });
+        files: args.files || [], notifyWhenIdle: !!args.notify_when_idle, priority: args.priority || null });
       if (!r.ok) throw new Error(r.error);
       const ids = `message id ${r.msgId}${r.threadId !== r.msgId ? `, thread ${r.threadId}` : ''}`;
       const rows = r.results || (r.target ? [r] : []); // keystroke sends report one flat result
       const lines = rows.map((x) => !x.ok ? `✗ ${x.target}: ${x.error}`
-        : x.delivered ? `✓ ${x.target}: delivered (${x.how})` : `… ${x.target}: queued, not picked up yet (${x.how})`);
+        : x.delivered ? `✓ ${x.target}: delivered (${x.how})` : x.quiet ? `◦ ${x.target}: ${x.how}` : `… ${x.target}: queued, not picked up yet (${x.how})`);
       if (r.note) lines.push(r.note);
       const after = args.expects_reply === 'none' ? '' : '\nReplies will arrive in your session as <crosstalk-message> with reply-to set.';
       return `${lines.join('\n')}\n(${ids})${after}`;

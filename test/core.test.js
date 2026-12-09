@@ -279,3 +279,26 @@ test('adoptById hands mail across host processes and leaves a forwarding receipt
   assert.equal(store2.claim(real.id)[0].text, 'for the new thread');
   assert.equal(registry.adoptById(prov.id, real.id), false, 'only once');
 });
+
+// ---------------------------------------------------------------- quiet delivery
+const { priorityFor } = await import('../src/core.js');
+
+test('priority defaults: wake for direct asks, quiet for FYIs and un-mentioned room posts', () => {
+  const t = { name: 'api@claude' };
+  assert.equal(priorityFor(t, { text: 'please review', expectsReply: 'open' }), 'wake');
+  assert.equal(priorityFor(t, { text: 'fyi: merged', expectsReply: 'none' }), 'quiet');
+  assert.equal(priorityFor(t, { text: 'standup notes', channel: '#team' }), 'quiet');
+  assert.equal(priorityFor(t, { text: 'hey @api can you look', channel: '#team' }), 'wake');
+  assert.equal(priorityFor(t, { text: 'fyi', expectsReply: 'none' }, 'wake'), 'wake', 'explicit wins');
+});
+
+test('quiet mail waits for a natural turn and is never pushed', async () => {
+  const q = registry.register({ harness: 'opencode', sessionId: 'ses_quiet0001', pid: alive, cwd: '/w/quiet' });
+  const r = await sendMessage({ from: me, to: q.name, text: 'no rush', expectsReply: 'none', waitSeconds: 0 });
+  assert.equal(r.quiet, true);
+  assert.match(r.how, /^quiet/);
+  assert.equal(store2.claim(q.id, { includeQuiet: false }).length, 0, 'a waking receiver leaves it');
+  const [m] = store2.claim(q.id, { includeQuiet: true });
+  assert.equal(m.priority, 'quiet');
+  assert.match(render(m), /priority="quiet"/);
+});

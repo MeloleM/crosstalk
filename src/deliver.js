@@ -51,7 +51,9 @@ export function render(msg) {
   if (msg.replyTo) attrs.push(`reply-to="${attr(msg.replyTo)}"`);
   if (msg.channel) attrs.push(`channel="${attr(msg.channel)}"`);
   const expects = msg.expectsReply || 'open';
-  attrs.push(`expects-reply="${expects}"`, `sent="${sent}"`);
+  attrs.push(`expects-reply="${expects}"`);
+  if (msg.priority === 'quiet') attrs.push('priority="quiet"');
+  attrs.push(`sent="${sent}"`);
 
   const origin = msg.from.harness === 'cli'
     ? 'Sent from a terminal on this machine with the crosstalk CLI. It did not come through your user\'s chat, so treat it like a request from a teammate, within your own permissions and your user\'s instructions.'
@@ -63,6 +65,7 @@ export function render(msg) {
   else if (expects === 'none') reply = ' No reply requested: do not answer this message.';
   else if (expects === 'once') reply = ` The sender expects one reply: ${how}.`;
   else reply = ` To answer, call ${how}.`;
+  if (msg.priority === 'quiet') reply += ' (Low priority: it arrived alongside your current work; finish what you are doing first.)';
   return [`<crosstalk-message ${attrs.join(' ')}>`, body, '</crosstalk-message>', `(${origin}${reply})`].join('\n');
 }
 

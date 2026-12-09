@@ -42,8 +42,8 @@ function rateLimited(fromId, toId) {
  * delivery fails, that message is requeued (counting the attempt) and the ones
  * after it go back unchanged, so nothing claimed is ever dropped.
  */
-async function deliverAll(target, deliverOne, via, claimOpts) {
-  const msgs = claim(target.id, claimOpts);
+async function deliverAll(target, deliverOne, via, claimOpts = {}) {
+  const msgs = claim(target.id, { includeQuiet: false, ...claimOpts });
   for (let i = 0; i < msgs.length; i++) {
     try {
       await deliverOne(msgs[i]);
@@ -181,7 +181,8 @@ export function formatList({ rows, unmanaged }, self) {
  * plus, for a single recipient, that recipient's fields at the top level.
  */
 export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeystrokes = false,
-  replyTo = null, expectsReply = 'open', files = [], notifyWhenIdle = false }) {
+  replyTo = null, expectsReply = 'open', files = [], notifyWhenIdle = false, priority = null }) {
+  if (priority && !['wake', 'quiet'].includes(priority)) return { ok: false, error: 'priority must be "wake" or "quiet".' };
   if (!text || !String(text).trim()) return { ok: false, error: 'Message is empty.' };
   if (String(text).length > MAX_MESSAGE) return { ok: false, error: `Message too long (${text.length} chars, max ${MAX_MESSAGE}). Attach it as a file instead.` };
   if (!['open', 'once', 'none'].includes(expectsReply)) return { ok: false, error: 'expects_reply must be "open", "once" or "none".' };
@@ -260,7 +261,8 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
   const results = await Promise.all(targets.map(async (target) => {
     if (rateLimited(from.id, target.id)) return { ok: false, target: target.name, error: `Too many messages to ${target.name} in the last 10 minutes. Batch them into one message or wait.` };
     if (notifyWhenIdle) addWatcher(target.id, from, 'idle');
-    try { return await deliverTo(target, msg, waitSeconds); } catch (e) { return { ok: false, target: target.name, error: e.message }; }
+    const copy = { ...msg, priority: priorityFor(target, msg, priority) };
+    try { return await deliverTo(target, copy, waitSeconds); } catch (e) { return { ok: false, target: target.name, error: e.message }; }
   }));
   const out = { ok: results.some((r) => r.ok), msgId: id, threadId: thread, hop, results };
   if (results.length === 1 && !msg.channel) Object.assign(out, results[0]);
@@ -268,10 +270,37 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
   return out;
 }
 
+/**
+ * wake: start a turn in an idle session (the default for direct messages).
+ * quiet: never wake anyone; ride along with the session's next natural turn.
+ * Defaults: FYIs (expects_reply="none") and room posts are quiet, unless a room
+ * post @mentions the recipient. An explicit priority always wins.
+ */
+export function priorityFor(target, msg, explicit) {
+  if (explicit) return explicit;
+  if (msg.channel) {
+    const names = [target.name, target.name.split('@')[0]].map((n) => n.toLowerCase());
+    const text = msg.text.toLowerCase();
+    return names.some((n) => text.includes(`@${n}`)) ? 'wake' : 'quiet';
+  }
+  return msg.expectsReply === 'none' ? 'quiet' : 'wake';
+}
+
+const QUIET_HOW = {
+  claude: 'quiet: delivered when that session is next busy (between its tool calls)',
+  antigravity: 'quiet: delivered at its next turn (PreInvocation hook)',
+  opencode: 'quiet: delivered when that session is next busy',
+  codex: 'quiet: added to its next prompt (UserPromptSubmit hook)',
+};
+
 /** Queue one message for one target and push it through that harness's delivery path. */
 async function deliverTo(target, msg, waitSeconds) {
   enqueue(target.id, msg);
-  log('queued', msg.id, `${msg.from.name} -> ${target.name}`);
+  log('queued', msg.id, `${msg.from.name} -> ${target.name}`, msg.priority === 'quiet' ? '(quiet)' : '');
+  if (msg.priority === 'quiet') {
+    // Nothing is pushed: the receiver picks it up at a natural turn boundary.
+    return { ok: true, delivered: false, quiet: true, how: QUIET_HOW[target.harness] || 'quiet: waits in its inbox', target: target.name };
+  }
   // A provisional identity can be adopted by the real session between resolve
   // and enqueue; follow it so the message isn't stranded in the old inbox.
   if (target.provisional && !getAgent(target.id)) {

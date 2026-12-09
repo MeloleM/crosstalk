@@ -69,7 +69,8 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
         // Before the first session exists, submit one message at a time: that
         // first submission creates the session, and the rest then go through
         // session.promptAsync once it is adopted (no racing TUI submissions).
-        const msgs = claim(a.id, a.provisional ? { limit: 1 } : undefined);
+        const busyNow = (known.get(a.sessionId) || {}).status === 'busy';
+        const msgs = claim(a.id, { limit: a.provisional ? 1 : 50, includeQuiet: busyNow });
         for (let i = 0; i < msgs.length; i++) {
           try {
             const via = await deliver(a, msgs[i]);

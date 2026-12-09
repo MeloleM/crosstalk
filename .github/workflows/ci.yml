@@ -1,0 +1,34 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        node: [20, 22, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Syntax check
+        shell: bash
+        run: for f in bin/crosstalk.js src/*.js; do node --check "$f"; done
+      - name: Unit + protocol tests
+        run: npm test
+      - name: CLI smoke test
+        shell: bash
+        env:
+          CROSSTALK_HOME: ${{ runner.temp }}/crosstalk-home
+        run: |
+          node bin/crosstalk.js --version
+          node bin/crosstalk.js list
+          node bin/crosstalk.js channels
+          node bin/crosstalk.js install --dry-run

@@ -114,7 +114,8 @@ export async function agyHook() {
     // Only continue a turn that ended normally. Never override a user's cancel,
     // an error, or a budget/invocation limit; the hooks deliver next turn.
     const reason = input.terminationReason;
-    const msgs = !reason || reason === 'NO_TOOL_CALL' ? claim(id) : [];
+    // Only wake-priority mail may extend a finished turn; quiet mail waits for the next one.
+    const msgs = !reason || reason === 'NO_TOOL_CALL' ? claim(id, { includeQuiet: false }) : [];
     if (msgs.length) {
       register({ harness: 'antigravity', sessionId: conv, status: 'busy' });
       for (const m of msgs) markDelivered(id, m, 'agy-hook');
@@ -157,9 +158,19 @@ export async function codexHook() {
     if (rung) adoptById(rung.id, id);
   }
 
+  if (ev === 'UserPromptSubmit') {
+    // The user (or a doorbell) just started a turn: hand over everything waiting,
+    // quiet mail included, as extra context for this prompt (no extra turn).
+    const msgs = claim(id);
+    if (msgs.length) {
+      for (const m of msgs) markDelivered(id, m, 'codex-prompt-hook');
+      log('delivered', msgs.map((m) => m.id).join(','), '-> codex via UserPromptSubmit hook');
+      return out({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: msgs.map(render).join('\n\n') } });
+    }
+  }
   if (ev === 'Stop') {
     // Normally `codex queue` delivers instantly; this catches anything left over.
-    const msgs = claim(id);
+    const msgs = claim(id, { includeQuiet: false });
     if (msgs.length) {
       register({ harness: 'codex', sessionId: thread, status: 'busy' });
       for (const m of msgs) markDelivered(id, m, 'codex-hook');

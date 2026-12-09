@@ -75,7 +75,7 @@ async function main() {
       return console.log('\n' + formatList(listAgents({ includeUnmanaged: true })));
     }
     case undefined: case 'help': case '--help': case '-h': return console.log(HELP);
-    case 'version': case '--version': return console.log('0.5.1');
+    case 'version': case '--version': return console.log('0.6.0');
     default: throw new Error(`unknown command "${cmd}"\n\n${HELP}`);
   }
 }

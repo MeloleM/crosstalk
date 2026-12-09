@@ -106,16 +106,19 @@ export function enqueue(agentId, msg) {
   const dir = inboxDir(agentId);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const at = Math.max(Date.now(), Number(msg.notBefore) || 0);
-  const file = path.join(dir, `${at}-${safeId(msg.id)}.json`);
+  // Quiet messages are marked in the file name so receivers can leave them for
+  // the session's next natural turn without opening every file.
+  const file = path.join(dir, `${at}-${safeId(msg.id)}${msg.priority === 'quiet' ? '.quiet' : ''}.json`);
   writeJsonAtomic(file, msg);
   writeReceipt(msg.id, agentId, { state: msg.attempts ? 'retry' : 'queued', attempt: msg.attempts || 0, error: msg.lastError || null });
   return file;
 }
 
 /** Waiting message files, oldest first. readyOnly skips retries still backing off. */
-export function pending(agentId, { readyOnly = false } = {}) {
+export function pending(agentId, { readyOnly = false, quiet } = {}) {
   let files;
   try { files = fs.readdirSync(inboxDir(agentId)).filter((f) => f.endsWith('.json')).sort(); } catch { return []; }
+  if (quiet === false) files = files.filter((f) => !f.endsWith('.quiet.json'));
   if (!readyOnly) return files;
   const now = Date.now();
   return files.filter((f) => (parseInt(f, 10) || 0) <= now);
@@ -128,12 +131,13 @@ export function pending(agentId, { readyOnly = false } = {}) {
  * A message that already has a "delivered" receipt for this agent is a
  * duplicate (for example re-queued after a crash) and is dropped here.
  */
-export function claim(agentId, { limit = 50, minAgeMs = 0 } = {}) {
+export function claim(agentId, { limit = 50, minAgeMs = 0, includeQuiet = true } = {}) {
   const dir = inboxDir(agentId);
   const out = [];
   const cutoff = Date.now() - minAgeMs;
   for (const f of pending(agentId, { readyOnly: true })) {
     if (out.length >= limit) break;
+    if (!includeQuiet && f.endsWith('.quiet.json')) continue; // wait for a natural turn
     if (minAgeMs && (parseInt(f, 10) || 0) > cutoff) continue; // too fresh: leave it to a faster path
     const src = path.join(dir, f);
     const mine = `${src}.claimed-${process.pid}-${crypto.randomBytes(2).toString('hex')}`;
