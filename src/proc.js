@@ -77,13 +77,18 @@ const HARNESS_EXES = [
   { harness: 'claude', re: /^claude(\.exe)?$/i },
 ];
 
+let selfHost; // our own host process never changes, so scan for it once
+
 /** Nearest ancestor that is a known harness binary: { harness, pid, name } or null. */
 export function findHarnessAncestor(pid = process.pid) {
+  if (pid === process.pid && selfHost !== undefined && (!selfHost || isAlive(selfHost.pid))) return selfHost;
+  let found = null;
   for (const p of ancestors(pid)) {
     const hit = HARNESS_EXES.find((h) => h.re.test(p.name));
-    if (hit) return { harness: hit.harness, pid: p.pid, name: p.name };
+    if (hit) { found = { harness: hit.harness, pid: p.pid, name: p.name }; break; }
   }
-  return null;
+  if (pid === process.pid) selfHost = found;
+  return found;
 }
 
 /** Running harness processes (for listing sessions crosstalk is not loaded in). */
