@@ -3,7 +3,14 @@
   "$id": "crosstalk/1/receipt",
   "title": "crosstalk/1 delivery receipt",
   "type": "object",
-  "required": ["v", "msg", "to", "state", "attempt", "at"],
+  "required": [
+    "v",
+    "msg",
+    "to",
+    "state",
+    "attempt",
+    "at"
+  ],
   "properties": {
     "v": {
       "const": 1
@@ -20,10 +27,21 @@
     },
     "state": {
       "type": "string",
-      "enum": ["queued", "leased", "delivered", "retry", "dead", "expired"]
+      "enum": [
+        "queued",
+        "leased",
+        "delivered",
+        "retry",
+        "dead",
+        "expired",
+        "moved"
+      ]
     },
     "via": {
-      "type": ["string", "null"],
+      "type": [
+        "string",
+        "null"
+      ],
       "description": "Delivery transport identifier (e.g. claude-pipe, agentapi, codex-queue)."
     },
     "attempt": {
@@ -36,7 +54,17 @@
       "description": "Unix epoch milliseconds of the last state transition."
     },
     "error": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "movedTo": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "state=moved only: the agent id the queued message was handed to (provisional identity adopted by a real session)"
     }
   }
 }

@@ -3,7 +3,7 @@
 // a delivery path at turn boundaries.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { register, getAgent, forget, makeId, adoptProvisional } from './registry.js';
+import { register, getAgent, forget, makeId, adoptProvisional, adoptById, liveAgents } from './registry.js';
 import { fireWatchers } from './threads.js';
 import { claim, log, markDelivered, writeSecret } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
@@ -141,9 +141,21 @@ export async function codexHook() {
   if (ev === 'SessionEnd') { forget(id); return out({}); }
 
   const pid = hostPid('codex', id);
+  const isNew = !getAgent(id);
   register({ harness: 'codex', sessionId: thread, pid, cwd: input.cwd, status: ev === 'Stop' ? 'idle' : 'busy',
     lastActiveAt: Date.now(), transcriptPath: input.transcript_path });
   adoptProvisional('codex', pid, id);
+  // A Codex window whose doorbell we rang: the prompt carries its provisional
+  // token ("crosstalk: read mail [abcdef0123]"), so hand its mail to this thread.
+  const prompt = String(input.prompt || input.user_prompt || input.message || '');
+  const tok = prompt.match(/crosstalk: read mail \[([0-9a-f]{10})\]/);
+  if (tok) adoptById(`codex-${tok[1]}`, id);
+  else if (isNew) {
+    // Fallback if the payload carries no prompt: the most recently rung window.
+    const rung = liveAgents().filter((a) => a.harness === 'codex' && a.provisional && a.doorbellAt && Date.now() - a.doorbellAt < 90000)
+      .sort((a, b) => b.doorbellAt - a.doorbellAt)[0];
+    if (rung) adoptById(rung.id, id);
+  }
 
   if (ev === 'Stop') {
     // Normally `codex queue` delivers instantly; this catches anything left over.

@@ -9,7 +9,7 @@ import { claim, requeue, watchInboxes, log, markDelivered } from './store.js';
 import { postToClaude, render } from './deliver.js';
 import { hasWatchers, fireWatchers } from './threads.js';
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const SUPPORTED = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
 
 const INSTRUCTIONS = `crosstalk connects you with AI coding-agent sessions running on this machine in other harnesses (Claude Code, Antigravity/Gemini, OpenCode, Codex) and in other folders.

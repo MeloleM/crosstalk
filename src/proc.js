@@ -91,12 +91,17 @@ export function findHarnessAncestor(pid = process.pid) {
   return found;
 }
 
-/** Running harness processes (for listing sessions crosstalk is not loaded in). */
+/**
+ * Running harness processes. role is 'daemon' for background servers that host
+ * no window of their own (Codex's shared app-server), else 'tui'.
+ */
 export function harnessProcesses() {
   const out = [];
   for (const p of processTable().values()) {
     const hit = HARNESS_EXES.find((h) => h.re.test(p.name));
-    if (hit) out.push({ harness: hit.harness, pid: p.pid, ppid: p.ppid, name: p.name });
+    if (!hit) continue;
+    const role = hit.harness === 'codex' && /\bapp-server\b/.test(p.cmd || '') ? 'daemon' : 'tui';
+    out.push({ harness: hit.harness, pid: p.pid, ppid: p.ppid, name: p.name, role });
   }
   return out;
 }

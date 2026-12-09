@@ -1,16 +1,30 @@
 {
   "name": "crosstalk",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "list_agents + send_message across coding-agent harnesses: talk to your Antigravity (Gemini), OpenCode and Codex sessions, and other Claude Code sessions, as peers.",
-  "author": { "name": "MeloleM", "url": "https://github.com/MeloleM" },
+  "author": {
+    "name": "MeloleM",
+    "url": "https://github.com/MeloleM"
+  },
   "homepage": "https://github.com/MeloleM/crosstalk",
   "repository": "https://github.com/MeloleM/crosstalk",
   "license": "PolyForm-Noncommercial-1.0.0",
-  "keywords": ["multi-agent", "ipc", "mcp", "antigravity", "gemini", "opencode", "codex"],
+  "keywords": [
+    "multi-agent",
+    "ipc",
+    "mcp",
+    "antigravity",
+    "gemini",
+    "opencode",
+    "codex"
+  ],
   "mcpServers": {
     "crosstalk": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/crosstalk.js", "mcp"]
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/bin/crosstalk.js",
+        "mcp"
+      ]
     }
   }
 }

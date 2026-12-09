@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock, deleteSecret, writeSecret } from './store.js';
+import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock, deleteSecret, writeSecret, writeReceipt } from './store.js';
 import { isAlive } from './proc.js';
 import { fireWatchers, moveWatchers } from './threads.js';
 import { listChannels, joinChannel, leaveChannel } from './channels.js';
@@ -41,7 +41,15 @@ export function moveAgentState(fromId, toId) {
   try {
     const files = fs.readdirSync(from).filter((f) => f.endsWith('.json'));
     if (files.length) fs.mkdirSync(inboxDir(toId), { recursive: true, mode: 0o700 });
-    for (const f of files) { try { fs.renameSync(path.join(from, f), path.join(inboxDir(toId), f)); } catch {} }
+    for (const f of files) {
+      try {
+        fs.renameSync(path.join(from, f), path.join(inboxDir(toId), f));
+        // Leave a forwarding receipt so a sender waiting on the old id can follow it.
+        const msgId = f.replace(/^\d+-/, '').replace(/\.json$/, '');
+        writeReceipt(msgId, fromId, { state: 'moved', movedTo: toId });
+        writeReceipt(msgId, toId, { state: 'queued' });
+      } catch {}
+    }
     if (files.length) log('moved', files.length, 'queued message(s)', fromId, '->', toId);
   } catch {}
   moveWatchers(fromId, toId);
@@ -115,6 +123,20 @@ export function adoptProvisional(harness, pid, realId) {
     }
     if (Object.keys(keep).length) register({ harness: real.harness, sessionId: real.sessionId, ...keep });
   }
+}
+
+/**
+ * Hand a provisional identity's mail and watchers to a real session by id, for
+ * cases where the two don't share a host process (a Codex window's provisional
+ * id vs. the thread its hooks report from the shared background server).
+ */
+export function adoptById(provId, realId) {
+  const prov = getAgent(provId);
+  if (!prov || !prov.provisional || provId === realId) return false;
+  moveAgentState(provId, realId);
+  try { fs.unlinkSync(agentFile(provId)); } catch {}
+  log('adopted', provId, '->', realId);
+  return true;
 }
 
 function uniqueName(base, id) {

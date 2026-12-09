@@ -266,3 +266,16 @@ test('B14: adopting a provisional keeps the address peers saw', () => {
   registry.adoptProvisional('antigravity', alive, real.id);
   assert.equal(registry.getAgent(real.id).name, prov.name);
 });
+
+test('adoptById hands mail across host processes and leaves a forwarding receipt', async () => {
+  const prov = registry.register({ id: registry.makeId('codex', 'tui777'), harness: 'codex', sessionId: 'tui777', pid: alive, provisional: true, status: 'idle', name: 'codex-window-777' });
+  const m = { id: store2.newId('msg'), ts: Date.now(), from: { id: 'x', name: 'x', harness: 'cli' }, text: 'for the new thread' };
+  store2.enqueue(prov.id, m);
+  const real = registry.register({ harness: 'codex', sessionId: '01a25b9f-0000-7000-8000-000000000777', pid: alive, cwd: '/w/codex' });
+  assert.equal(registry.adoptById(prov.id, real.id), true);
+  assert.equal(registry.getAgent(prov.id), null);
+  assert.equal(store2.receipt(m.id, prov.id).state, 'moved');
+  assert.equal(store2.receipt(m.id, prov.id).movedTo, real.id);
+  assert.equal(store2.claim(real.id)[0].text, 'for the new thread');
+  assert.equal(registry.adoptById(prov.id, real.id), false, 'only once');
+});

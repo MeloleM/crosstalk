@@ -58,6 +58,7 @@ Everything below uses documented or first-party mechanisms of that harness:
 
 - **Antigravity:** its crosstalk MCP server registers as soon as `agy` starts. A resumed chat (`--conversation`/`-r`) registers under its real id right away; anything else gets a provisional id until its first hook reports the conversation. Mail and watchers queued in the meantime are handed over then.
 - **OpenCode:** the plugin registers a provisional id at load, and delivers through the TUI's own prompt box until a session exists.
+- **Codex:** a window that hasn't had a turn yet appears in `list_agents include_unmanaged=true` as `pid:N`. Sending to it registers a provisional id and rings its doorbell (`crosstalk: read mail [token]`). Codex's `UserPromptSubmit` hook matches the token to the new thread and takes over the mail, and the thread then receives it through `codex queue`. At most one Codex thread is listed per open Codex window. Threads whose window has closed are left out, because Codex's shared background server outlives its windows.
 
 **The Antigravity doorbell (Windows).** An idle `agy` session that hasn't run `agy-attach` yet only reads its inbox when a turn starts. In that case crosstalk types one fixed line, `crosstalk: read mail`, into its window. The `PreInvocation` hook then injects the real message. The doorbell has these safeguards:
 

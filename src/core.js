@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { enqueue, claim, requeue, pending, newId, log, receipt, markDelivered, readSecret, deleteSecret } from './store.js';
-import { liveAgents, resolve, register, getAgent, moveAgentState, HARNESS_LABEL } from './registry.js';
+import { liveAgents, resolve, register, getAgent, moveAgentState, makeId, HARNESS_LABEL } from './registry.js';
 import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
 import { claudeSessions } from './identity.js';
@@ -97,7 +97,20 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
   const all = liveAgents().filter((a) => a.harness !== 'cli');
   // A provisional identity (registered before a hook told us the real session
   // id) is hidden once the real one exists for the same host process.
-  const agents = all.filter((a) => !a.provisional || !all.some((b) => !b.provisional && b.harness === a.harness && b.pid === a.pid));
+  let agents = all.filter((a) => !a.provisional || !all.some((b) => !b.provisional && b.harness === a.harness && b.pid === a.pid));
+  // Codex threads live in a shared background server that outlives the windows,
+  // so a closed window's thread still looks alive. With no Codex window running
+  // at all, none of them can be reached: leave them out.
+  const codexThreads = agents.filter((a) => a.harness === 'codex' && !a.provisional);
+  if (codexThreads.length) {
+    // At most one thread per open Codex window can be live: keep the most
+    // recently active ones and leave out the rest (and all of them when no
+    // window is open).
+    const windows = harnessProcesses().filter((p) => p.harness === 'codex' && p.role === 'tui').length;
+    const keep = new Set(codexThreads.sort((a, b) => (b.lastActiveAt || b.updatedAt || 0) - (a.lastActiveAt || a.updatedAt || 0))
+      .slice(0, windows).map((a) => a.id));
+    agents = agents.filter((a) => a.harness !== 'codex' || a.provisional || keep.has(a.id));
+  }
   const rows = agents.map((a) => ({
     name: a.name,
     id: a.id,
@@ -126,8 +139,11 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
       if (knownPids.has(p.pid) || p.harness === 'claude') continue;
       // skip helper processes whose parent is the same harness (workers, daemons)
       if (procs.some((q) => q.pid === p.ppid && q.harness === p.harness)) continue;
-      unmanaged.push({ name: `pid:${p.pid}`, harness: p.harness, status: 'unknown', address: `pid:${p.pid}`,
-        note: 'crosstalk not loaded; reachable only by typing into its console (send_message with allow_keystrokes, if your user set CROSSTALK_ALLOW_KEYSTROKES=1)' });
+      if (p.role === 'daemon') continue; // background server, not a session window
+      const note = p.harness === 'codex'
+        ? 'a Codex window that has not had a turn yet; send_message to pid:N rings its doorbell (types "crosstalk: read mail [token]"), then its hooks deliver'
+        : 'crosstalk not loaded; reachable only by typing into its console (send_message with allow_keystrokes, if your user set CROSSTALK_ALLOW_KEYSTROKES=1)';
+      unmanaged.push({ name: `pid:${p.pid}`, harness: p.harness, status: 'unknown', address: `pid:${p.pid}`, note });
     }
   }
   return { rows, unmanaged };
@@ -187,7 +203,19 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
   const msg = { id, ts: Date.now(), from: { id: from.id, name: from.name, harness: from.harness }, text: String(text),
     thread, hop, replyTo: replyTo || null, expectsReply, files: attached };
 
-  const pidTarget = String(to).match(/^pid:(\d+)$/);
+  let pidTarget = String(to).match(/^pid:(\d+)$/);
+  if (pidTarget) {
+    const proc = harnessProcesses().find((p) => p.pid === Number(pidTarget[1]));
+    if (proc && proc.harness === 'codex' && proc.role === 'tui' && doorbellEnabled()) {
+      // A Codex window with no thread yet: give it a provisional identity and
+      // let deliverTo ring its doorbell. Only a constant line plus a token is
+      // typed, never message content, so the keystroke switch isn't needed.
+      const prov = register({ id: makeId('codex', `tui${proc.pid}`), harness: 'codex', sessionId: `tui${proc.pid}`,
+        pid: proc.pid, provisional: true, status: 'idle', name: `codex-window-${proc.pid}` });
+      to = prov.id;
+      pidTarget = null;
+    }
+  }
   if (pidTarget) {
     // Typing into a console is a power the USER grants, not the agent: it must
     // be switched on in the environment, and only ever aims at a coding-agent
@@ -250,7 +278,10 @@ async function deliverTo(target, msg, waitSeconds) {
     const real = liveAgents().find((a) => !a.provisional && a.harness === target.harness && a.pid === target.pid);
     if (real) { moveAgentState(target.id, real.id); target = real; }
   }
-  const state = () => receipt(msg.id, target.id)?.state;
+  const state = () => {
+    const r = receipt(msg.id, target.id);
+    return r && r.state === 'moved' && r.movedTo ? receipt(msg.id, r.movedTo)?.state : r?.state;
+  };
   const waitFor = async (ms, done) => {
     const until = Date.now() + ms;
     while (Date.now() < until && !done(state())) await new Promise((res) => setTimeout(res, 250));
@@ -258,6 +289,25 @@ async function deliverTo(target, msg, waitSeconds) {
   };
   const delivered = (s) => s === 'delivered';
   const taken = (s) => s === 'delivered' || s === 'leased' || s === 'dead';
+
+  if (target.harness === 'codex' && target.provisional) {
+    // A Codex window with no thread yet: ring its doorbell. Its UserPromptSubmit
+    // hook sees the token, adopts this mail for the new thread, and the Stop hook
+    // or the pump in Codex's crosstalk server hands it over.
+    let s = await waitFor(1500, taken);
+    const fresh = getAgent(target.id);
+    if (!taken(s) && fresh && !(fresh.doorbellAt && Date.now() - fresh.doorbellAt < 60000) && doorbellEnabled()) {
+      register({ id: fresh.id, harness: fresh.harness, sessionId: fresh.sessionId, doorbellAt: Date.now() });
+      try {
+        await typeIntoConsole(fresh.pid, `${DOORBELL} [${fresh.id.split('-').pop()}]`);
+        log('doorbell', fresh.name, `pid=${fresh.pid}`, msg.id);
+      } catch (e) { log('doorbell failed', fresh.name, e.message); }
+    }
+    s = await waitFor(Math.max(10, Math.min(60, waitSeconds)) * 1000, delivered);
+    return delivered(s)
+      ? { ok: true, delivered: true, how: 'doorbell rang the Codex window; delivered by its hooks', target: target.name }
+      : { ok: true, delivered: false, how: 'doorbell rang the Codex window; waiting for its turn to finish', target: target.name };
+  }
 
   if (target.harness === 'codex') {
     // A thread sitting in read_messages takes it within a poll; otherwise hand
