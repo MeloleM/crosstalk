@@ -4,20 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock, deleteSecret, writeSecret, writeReceipt } from './store.js';
-import { isAlive } from './proc.js';
+import { isAlive } from './pid.js';
+import { harnessLabel, harnessShort } from './adapters/index.js';
 import { fireWatchers, moveWatchers } from './threads.js';
 import { listChannels, joinChannel, leaveChannel } from './channels.js';
 
-export const HARNESS_LABEL = {
-  claude: 'Claude Code',
-  antigravity: 'Antigravity',
-  opencode: 'OpenCode',
-  codex: 'Codex',
-  cli: 'human (CLI)',
-};
-const SHORT = { claude: 'claude', antigravity: 'agy', opencode: 'opencode', codex: 'codex', cli: 'cli' };
+/** Harness labels, looked up from the adapters ('cli' = a person at a terminal). */
+export const HARNESS_LABEL = new Proxy({}, { get: (_, k) => harnessLabel(String(k)) });
 
-export function shortHarness(h) { return SHORT[h] || h; }
+export function shortHarness(h) { return harnessShort(h); }
 
 /**
  * Agent id = harness prefix + 10 hex chars of sha256(harness:sessionId).

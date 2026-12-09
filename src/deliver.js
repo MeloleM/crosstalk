@@ -2,11 +2,10 @@
 // supported extension points. Nothing here spawns or drives an agent; every
 // function hands text to a session the user already has open.
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
-import { HARNESS_LABEL } from './registry.js';
+import { spawn } from 'node:child_process';
+import { harnessLabel } from './adapters/index.js';
 import { attach } from './store.js';
 
 const MAX_INLINE = 12000; // keep argv-delivered text well under Windows' 32k command-line cap
@@ -45,7 +44,7 @@ export function render(msg) {
   if (msg.files && msg.files.length) {
     body += `\n<attachments>\n${msg.files.map((f) => `- ${neutralize(f.path)} (${fmtSize(f.size)})`).join('\n')}\n</attachments>`;
   }
-  const harness = HARNESS_LABEL[msg.from.harness] || msg.from.harness;
+  const harness = harnessLabel(msg.from.harness);
   const attrs = [`from="${attr(msg.from.name)}"`, `harness="${attr(harness)}"`, `id="${attr(msg.id)}"`];
   if (msg.thread && msg.thread !== msg.id) attrs.push(`thread="${attr(msg.thread)}"`);
   if (msg.replyTo) attrs.push(`reply-to="${attr(msg.replyTo)}"`);
@@ -67,116 +66,6 @@ export function render(msg) {
   else reply = ` To answer, call ${how}.`;
   if (msg.priority === 'quiet') reply += ' (Low priority: it arrived alongside your current work; finish what you are doing first.)';
   return [`<crosstalk-message ${attrs.join(' ')}>`, body, '</crosstalk-message>', `(${origin}${reply})`].join('\n');
-}
-
-// ------------------------------------------------------------ Claude Code
-// Documented inbox socket: https://code.claude.com/docs/en/cross-session-messaging
-// A child of the session (our MCP server is one) authenticates with the
-// session's CLAUDE_CODE_MESSAGING_TOKEN, then posts a user-shaped line. An idle
-// session starts a turn; a busy one reads it between tool calls.
-export function postToClaude(socketPath, token, text) {
-  return new Promise((resolve, reject) => {
-    const target = socketPath.replace(/^uds:/, '');
-    const c = net.connect(target, () => {
-      const lines = [];
-      if (token) lines.push(JSON.stringify({ type: 'auth', token }));
-      lines.push(JSON.stringify({ type: 'user', message: { role: 'user', content: text } }));
-      c.end(lines.join('\n') + '\n');
-    });
-    c.setTimeout(10000, () => { c.destroy(new Error('timeout talking to Claude Code inbox socket')); });
-    c.on('error', reject);
-    c.on('close', (hadError) => { if (!hadError) resolve(); });
-  });
-}
-
-// ------------------------------------------------------------ Antigravity
-// `agentapi send-message <conversation> <text>` is the documented sidecar
-// interface. It only works inside a process Antigravity launched (a sidecar or
-// the agent's own shell), because Antigravity passes the language-server
-// address and CSRF token to those processes and nowhere else.
-export function agentapiAvailable() {
-  return Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
-}
-
-function agentapiCommand(args, exe = process.env.ANTIGRAVITY_AGENTAPI_EXE) {
-  return exe ? { file: exe, args: ['agentapi', ...args] } : { file: 'agentapi', args };
-}
-
-/**
- * Run `agentapi`. `creds` ({ ls, csrf, exe }) points it at a specific agy
- * session's language server; without it the caller's own environment is used
- * (the case inside a sidecar or the agent's shell).
- */
-export function agentapi(args, { timeoutMs = 20000, creds } = {}) {
-  return new Promise((resolve, reject) => {
-    const { file, args: full } = agentapiCommand(args, creds?.exe || process.env.ANTIGRAVITY_AGENTAPI_EXE);
-    const env = creds ? { ...process.env, ANTIGRAVITY_LS_ADDRESS: creds.ls, ANTIGRAVITY_CSRF_TOKEN: creds.csrf } : process.env;
-    const child = spawn(file, full, { windowsHide: true, shell: false, env });
-    let out = '';
-    let err = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error('agentapi timed out')); }, timeoutMs);
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      let parsed = null;
-      try { parsed = JSON.parse(out); } catch {}
-      if (code !== 0 || (parsed && parsed.error)) {
-        reject(new Error((parsed && parsed.error) || err.trim() || out.trim() || `agentapi exited ${code}`));
-      } else resolve(parsed || out);
-    });
-  });
-}
-
-export function sendToAntigravity(conversationId, text, title, creds) {
-  const args = ['send-message'];
-  if (title) args.push(`--title=${title.replace(/[\r\n]+/g, ' ').slice(0, 80)}`);
-  args.push(conversationId, text);
-  return agentapi(args, { creds });
-}
-
-// ------------------------------------------------------------ Codex
-// `codex queue --thread <id> --message <text>` goes through the shared per-user
-// app-server daemon that Codex TUIs attach to. If the thread is loaded and idle
-// the daemon starts a turn at once; if it is busy the message runs next.
-export function findCodex() {
-  if (process.env.CROSSTALK_CODEX_BIN) return { file: process.env.CROSSTALK_CODEX_BIN, pre: [] };
-  if (process.platform === 'win32') {
-    const npmJs = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-    if (fs.existsSync(npmJs)) return { file: process.execPath, pre: [npmJs] };
-    const standalone = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe');
-    if (fs.existsSync(standalone)) return { file: standalone, pre: [] };
-    // Anything else on PATH (nvm, pnpm, scoop, ...): prefer a real .exe, else the
-    // npm shim's codex.js next to a .cmd, so we never need a shell.
-    const where = spawnSync('where.exe', ['codex'], { encoding: 'utf8', windowsHide: true });
-    for (const hit of (where.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
-      if (/\.exe$/i.test(hit)) return { file: hit, pre: [] };
-      const js = path.join(path.dirname(hit), 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-      if (fs.existsSync(js)) return { file: process.execPath, pre: [js] };
-    }
-    return null;
-  }
-  const which = spawnSync('which', ['codex'], { encoding: 'utf8' });
-  return which.status === 0 ? { file: which.stdout.trim(), pre: [] } : null;
-}
-
-export function sendToCodex(threadId, text) {
-  return new Promise((resolve, reject) => {
-    const codex = findCodex();
-    if (!codex) return reject(new Error('codex CLI not found (set CROSSTALK_CODEX_BIN)'));
-    const child = spawn(codex.file, [...codex.pre, 'queue', '--thread', threadId, '--message', text],
-      { windowsHide: true, shell: false, env: process.env });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    const timer = setTimeout(() => { child.kill(); reject(new Error('codex queue timed out')); }, 30000);
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      code === 0 ? resolve(out.trim()) : reject(new Error(out.trim() || `codex queue exited ${code}`));
-    });
-  });
 }
 
 // ------------------------------------------------------------ keystrokes (fallback)

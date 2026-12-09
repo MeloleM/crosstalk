@@ -39,12 +39,15 @@ Paste `crosstalk doctor` output and the relevant lines of `~/.crosstalk/crosstal
 
 ## Add a harness
 
-See [docs/ARCHITECTURE.md §2.2](docs/ARCHITECTURE.md) for the adapter interface. In short, a harness needs two things:
+Every harness is one adapter module in [`src/adapters/`](src/adapters/). Everything outside that folder is harness-agnostic.
 
-1. **Identity and registration.** Something inside the session (an MCP env var, a hook payload or a plugin event) that can call `register({ harness, sessionId, pid, cwd })`.
-2. **A receiver.** Something that `claim()`s the session's inbox, injects each message through the harness's own API, then calls `markDelivered()`. Support `includeQuiet` so quiet mail rides the session's next natural turn instead of waking it.
+1. Copy [`src/adapters/_template.js`](src/adapters/_template.js) to `src/adapters/<id>.js`. Fill in `id`, `label`, `short`, `exe`, `capabilities`, `quietHow` and `reachability()`.
+2. **Wake path.** If any process can hand text to a running session through a first-party CLI, socket or API (like `codex queue` or `agentapi`), implement `deliver(agent, msg, ctx)`. Add `canDeliver()` if that is only sometimes possible. If the session can only be reached from the inside, write a resident receiver instead: a plugin, sidecar or MCP child. It should `claim()` the session's inbox, inject the mail, and `markDelivered()`. `src/opencode-plugin.js` and the Claude receiver in `src/mcp.js` are the models.
+3. **Registration.** Something inside the session must call `register({ harness, sessionId, pid, cwd })`: a hook (see `src/hooks.js`), a plugin event, or the MCP server's environment or `_meta` (see `src/mcp.js`).
+4. **Install.** `present()`, `install(dry)` and `uninstall()` edit only that harness's own config, with backups. The helpers are in `src/config-edit.js`.
+5. Add the adapter to `BUILTIN` in `src/adapters/index.js`. Then run `npm test`: `test/conformance.test.js` checks every adapter against the contract, and you can run its exported `conformance(adapter)` on your own. Finally, do the live test above.
 
-Copy the closest existing harness (`src/hooks.js` and `src/opencode-plugin.js` are good templates), add an `install`/`uninstall` entry in `src/install.js`, and add tests. Wanted: Gemini CLI (API-key users), Cursor CLI, GitHub Copilot CLI, Aider, Goose, Amp.
+`test/fakes/fake-adapter.js` is a working in-memory adapter (with failure injection) if you want to see the whole send → deliver → receipt path without a real harness.
 
 ## Pull requests
 

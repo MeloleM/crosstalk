@@ -1,10 +1,9 @@
 // Process helpers: liveness and ancestry (which harness process am I running under?).
 import { spawnSync } from 'node:child_process';
+import { isAlive } from './pid.js';
+import { ADAPTERS } from './adapters/index.js';
 
-export function isAlive(pid) {
-  if (!pid || !Number.isInteger(Number(pid))) return false;
-  try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === 'EPERM'; }
-}
+export { isAlive } from './pid.js';
 
 let cache = { at: 0, table: null };
 
@@ -70,12 +69,8 @@ export function ancestors(pid = process.pid) {
   return out;
 }
 
-const HARNESS_EXES = [
-  { harness: 'antigravity', re: /^(agy|antigravity)(\.exe)?$/i }, // CLI, and the desktop app
-  { harness: 'opencode', re: /^opencode(\.exe)?$/i },
-  { harness: 'codex', re: /^codex(\.exe)?$/i },
-  { harness: 'claude', re: /^claude(\.exe)?$/i },
-];
+/** The adapter whose executable this process name is, or undefined. */
+const adapterForExe = (name) => ADAPTERS.find((a) => a.exe && a.exe.test(name));
 
 let selfHost; // our own host process never changes, so scan for it once
 
@@ -84,8 +79,8 @@ export function findHarnessAncestor(pid = process.pid) {
   if (pid === process.pid && selfHost !== undefined && (!selfHost || isAlive(selfHost.pid))) return selfHost;
   let found = null;
   for (const p of ancestors(pid)) {
-    const hit = HARNESS_EXES.find((h) => h.re.test(p.name));
-    if (hit) { found = { harness: hit.harness, pid: p.pid, name: p.name }; break; }
+    const hit = adapterForExe(p.name);
+    if (hit) { found = { harness: hit.id, pid: p.pid, name: p.name }; break; }
   }
   if (pid === process.pid) selfHost = found;
   return found;
@@ -98,10 +93,10 @@ export function findHarnessAncestor(pid = process.pid) {
 export function harnessProcesses() {
   const out = [];
   for (const p of processTable().values()) {
-    const hit = HARNESS_EXES.find((h) => h.re.test(p.name));
+    const hit = adapterForExe(p.name);
     if (!hit) continue;
-    const role = hit.harness === 'codex' && /\bapp-server\b/.test(p.cmd || '') ? 'daemon' : 'tui';
-    out.push({ harness: hit.harness, pid: p.pid, ppid: p.ppid, name: p.name, role });
+    const role = hit.isDaemon && hit.isDaemon(p) ? 'daemon' : 'tui';
+    out.push({ harness: hit.id, pid: p.pid, ppid: p.ppid, name: p.name, role });
   }
   return out;
 }

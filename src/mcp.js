@@ -6,7 +6,8 @@ import { findHarnessAncestor, commandLineOf, isAlive } from './proc.js';
 import { detectSelf, claudeSessionById } from './identity.js';
 import { listAgents, formatList, sendMessage, readMessages, reachability, watchAgent, channelAction, pushPending } from './core.js';
 import { claim, requeue, watchInboxes, log, markDelivered } from './store.js';
-import { postToClaude, render } from './deliver.js';
+import { render } from './deliver.js';
+import { postToClaude } from './adapters/claude.js';
 import { hasWatchers, fireWatchers } from './threads.js';
 import { VERSION } from './version.js';
 

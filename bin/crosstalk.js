@@ -6,7 +6,7 @@ import { agyHook, codexHook, agyAttach } from '../src/hooks.js';
 import { runAgySidecar } from '../src/sidecar.js';
 import { install, uninstall, installedState } from '../src/install.js';
 import { listAgents, formatList, sendMessage, channelAction } from '../src/core.js';
-import { typeIntoConsole, findCodex } from '../src/deliver.js';
+import { typeIntoConsole } from '../src/deliver.js';
 import { HOME, log } from '../src/store.js';
 import { VERSION } from '../src/version.js';
 
@@ -72,7 +72,7 @@ async function main() {
       return console.log(`typed into the console of pid ${pid}`);
     }
     case 'doctor': {
-      console.log(JSON.stringify({ version: VERSION, home: HOME, node: process.version, codex: findCodex(), ...installedState() }, null, 2));
+      console.log(JSON.stringify({ version: VERSION, home: HOME, node: process.version, ...installedState() }, null, 2));
       return console.log('\n' + formatList(listAgents({ includeUnmanaged: true })));
     }
     case undefined: case 'help': case '--help': case '-h': return console.log(HELP);

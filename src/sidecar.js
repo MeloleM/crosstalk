@@ -5,7 +5,8 @@
 import { liveAgents, register } from './registry.js';
 import { claim, requeue, watchInboxes, log, markDelivered } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
-import { render, sendToAntigravity, agentapiAvailable } from './deliver.js';
+import { render } from './deliver.js';
+import { sendToAntigravity, agentapiAvailable } from './adapters/antigravity.js';
 
 export async function runAgySidecar() {
   const host = findHarnessAncestor();

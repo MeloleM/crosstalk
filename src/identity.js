@@ -2,27 +2,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readJson } from './store.js';
 import { liveAgents } from './registry.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
 
-const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
-
-/** Claude Code keeps one JSON file per running session, named by PID. */
-export function claudeSessions() {
-  const out = [];
-  let files = [];
-  try { files = fs.readdirSync(CLAUDE_SESSIONS).filter((f) => /^\d+\.json$/.test(f)); } catch { return out; }
-  for (const f of files) {
-    const s = readJson(path.join(CLAUDE_SESSIONS, f));
-    if (s && s.sessionId && isAlive(s.pid)) out.push(s);
-  }
-  return out;
-}
-
-export function claudeSessionById(sessionId) {
-  return claudeSessions().find((s) => s.sessionId === sessionId) || null;
-}
+export { claudeSessions, claudeSessionById } from './adapters/claude.js';
+import { claudeSessionById } from './adapters/claude.js';
 
 /**
  * Identify the session this process serves.

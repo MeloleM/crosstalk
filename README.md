@@ -181,12 +181,9 @@ The agents on the crosstalk team built these, each for its own harness:
 
 ## Adding a harness
 
-A harness needs two things:
+Each harness is one adapter in [`src/adapters/`](src/adapters/): metadata, how a session is reached, a sender-side delivery path if one exists, doorbell rules, and install/uninstall. Start from [`src/adapters/_template.js`](src/adapters/_template.js). [`test/conformance.test.js`](test/conformance.test.js) checks every adapter against the contract, with a fake adapter for the full send → deliver → receipt path. See [CONTRIBUTING.md](CONTRIBUTING.md#add-a-harness).
 
-1. **Discovery:** something running inside the session that calls `register({ harness, sessionId, pid, cwd })`. That can be a hook, a plugin, or the MCP server's environment.
-2. **A receiver:** something that `claim()`s the session's inbox and injects each message with the harness's own API. See `src/deliver.js` for the four existing injectors.
-
-PRs for Gemini CLI, Cursor, Copilot CLI, Aider, Goose, Amp and others are very welcome.
+Open requests: [macOS live test](https://github.com/MeloleM/crosstalk/issues/3), [Linux live test](https://github.com/MeloleM/crosstalk/issues/1), [Gemini CLI](https://github.com/MeloleM/crosstalk/issues/4), [Cursor / Copilot CLI / Aider / Goose / Amp](https://github.com/MeloleM/crosstalk/issues/2).
 
 ## Prior art
 

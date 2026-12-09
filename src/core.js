@@ -3,28 +3,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { enqueue, claim, requeue, pending, newId, log, receipt, markDelivered, readSecret, deleteSecret } from './store.js';
-import { liveAgents, resolve, register, getAgent, moveAgentState, makeId, HARNESS_LABEL } from './registry.js';
+import { liveAgents, resolve, register, getAgent, moveAgentState, makeId } from './registry.js';
 import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
-import { claudeSessions } from './identity.js';
 import { harnessProcesses, isAlive, processName } from './proc.js';
-import { render, sendToCodex, sendToAntigravity, typeIntoConsole } from './deliver.js';
+import { render, typeIntoConsole } from './deliver.js';
+import { ADAPTERS, adapterFor, harnessLabel } from './adapters/index.js';
 import { installedVersion, compareVersions } from './version.js';
 
 const MAX_MESSAGE = 200_000;
 const MSG_ID = /^(msg|evt)-[a-z0-9]{6,12}-[a-f0-9]{6,32}$/;
-// The doorbell is typed into an agy window as if by the user, so it must be
-// harmless whatever that window is showing: no "y" or "n" (agy's approve/reject
-// keys on confirmation prompts), short, and self-explanatory.
-const DOORBELL = 'crosstalk: read mail';
 const doorbellEnabled = () => process.platform === 'win32' && process.env.CROSSTALK_DOORBELL !== '0';
 
-/** Only ring an agy CLI window (the desktop app has no console) that is known to be idle and has no push path. */
-function canRingDoorbell(a) {
-  if (!doorbellEnabled() || a.status !== 'idle' || !isAlive(a.pid)) return false;
-  if (a.receiver && a.receiver.pid && isAlive(a.receiver.pid) && ['agy-agentapi', 'agy-sidecar'].includes(a.receiver.kind)) return false;
-  return /^agy(\.exe)?$/i.test(processName(a.pid));
+/** Everything an adapter may consult about the world (adapters do no other I/O of their own). */
+/**
+ * Can this process hand the message to the session directly? Adapters with a
+ * sender-side deliver() say so via canDeliver(); without it, 'any-process' wake
+ * capability means yes.
+ */
+function directPath(ad, a, ctx) {
+  if (!ad || !ad.deliver) return false;
+  return ad.canDeliver ? ad.canDeliver(a, ctx) : ad.capabilities?.wake === 'any-process';
 }
+
+function adapterCtx() {
+  return { isAlive, readSecret, processName, render, doorbellEnabled: doorbellEnabled() };
+}
+/** What an adapter may change when a delivery fails (see onDeliverError). */
+const adapterApi = { register, deleteSecret, log };
+
 const sendLog = new Map(); // "from->to" -> timestamps, to stop runaway loops
 
 function rateLimited(fromId, toId) {
@@ -47,9 +54,10 @@ async function deliverAll(target, deliverOne, via, claimOpts = {}) {
   const msgs = claim(target.id, { includeQuiet: false, ...claimOpts });
   for (let i = 0; i < msgs.length; i++) {
     try {
-      await deliverOne(msgs[i]);
-      markDelivered(target.id, msgs[i], via);
-      log('delivered', msgs[i].id, '->', target.name, `via ${via}`);
+      const done = await deliverOne(msgs[i]);
+      const how = (done && done.via) || via;
+      markDelivered(target.id, msgs[i], how);
+      log('delivered', msgs[i].id, '->', target.name, `via ${how}`);
     } catch (e) {
       requeue(target.id, msgs[i], e);
       for (const rest of msgs.slice(i + 1)) enqueue(target.id, rest);
@@ -59,26 +67,16 @@ async function deliverAll(target, deliverOne, via, claimOpts = {}) {
   return null;
 }
 
-/** How a message reaches an agent right now, in words. */
+/** How a message reaches an agent right now, in words (asks its harness's adapter). */
 export function reachability(a) {
-  const live = a.receiver && a.receiver.pid ? isAlive(a.receiver.pid) : false;
-  switch (a.harness) {
-    case 'claude':
-      if (live && a.receiver.kind === 'claude-pipe') return { push: true, how: 'instant (Claude Code inbox socket)' };
-      if (live) return { push: false, how: 'inbox only (that session has no messaging socket; it must call read_messages)' };
-      return { push: false, how: 'queued until crosstalk loads in that session' };
-    case 'antigravity':
-      if (live && a.receiver.kind === 'agy-agentapi') return { push: true, how: 'instant (Antigravity agentapi)' };
-      if (live) return { push: true, how: 'instant (Antigravity sidecar + agentapi)' };
-      if (doorbellEnabled() && a.status === 'idle') return { push: true, how: 'doorbell (types "crosstalk: read mail" into its window to start a turn), then hooks' };
-      return { push: false, how: 'at its next turn (hooks); it attaches for instant delivery on that turn' };
-    case 'opencode':
-      return live ? { push: true, how: 'instant (OpenCode plugin)' } : { push: false, how: 'queued (plugin not running)' };
-    case 'codex':
-      return { push: true, how: 'instant (codex queue via the app-server daemon)' };
-    default:
-      return { push: false, how: 'inbox only (read_messages)' };
-  }
+  const ad = adapterFor(a.harness);
+  return ad ? ad.reachability(a, adapterCtx()) : { push: false, how: 'inbox only (read_messages)' };
+}
+
+/** Busy/idle, from the harness itself when its adapter can tell, else from hooks/plugin events. */
+function statusOf(a) {
+  const ad = adapterFor(a.harness);
+  return (ad && ad.status ? ad.status(a) : a.status) || a.status;
 }
 
 /** A session whose long-running crosstalk code is older than what's installed. */
@@ -87,11 +85,6 @@ function outdatedNote(a) {
   if (!a.runtimeVersion) return `running a crosstalk older than 0.6.1 (installed ${installed}); restart that session to update`;
   return compareVersions(a.runtimeVersion, installed) < 0
     ? `running crosstalk ${a.runtimeVersion} (installed ${installed}); restart that session to update` : null;
-}
-
-function claudeStatus(a) {
-  const s = claudeSessions().find((x) => x.sessionId === a.sessionId);
-  return s ? s.status : a.status;
 }
 
 function ago(ts) {
@@ -107,25 +100,23 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
   // A provisional identity (registered before a hook told us the real session
   // id) is hidden once the real one exists for the same host process.
   let agents = all.filter((a) => !a.provisional || !all.some((b) => !b.provisional && b.harness === a.harness && b.pid === a.pid));
-  // Codex threads live in a shared background server that outlives the windows,
-  // so a closed window's thread still looks alive. With no Codex window running
-  // at all, none of them can be reached: leave them out.
-  const codexThreads = agents.filter((a) => a.harness === 'codex' && !a.provisional);
-  if (codexThreads.length) {
-    // At most one thread per open Codex window can be live: keep the most
-    // recently active ones and leave out the rest (and all of them when no
-    // window is open).
-    const windows = harnessProcesses().filter((p) => p.harness === 'codex' && p.role === 'tui').length;
-    const keep = new Set(codexThreads.sort((a, b) => (b.lastActiveAt || b.updatedAt || 0) - (a.lastActiveAt || a.updatedAt || 0))
+  // Harnesses whose sessions register under a shared background host (Codex's
+  // app-server daemon) keep closed windows' threads looking alive. At most one
+  // thread per open window can be live: keep the most recently active ones.
+  for (const ad of ADAPTERS.filter((x) => x.sharedHost)) {
+    const threads = agents.filter((a) => a.harness === ad.id && !a.provisional);
+    if (!threads.length) continue;
+    const windows = harnessProcesses().filter((p) => p.harness === ad.id && p.role === 'tui').length;
+    const keep = new Set(threads.sort((a, b) => (b.lastActiveAt || b.updatedAt || 0) - (a.lastActiveAt || a.updatedAt || 0))
       .slice(0, windows).map((a) => a.id));
-    agents = agents.filter((a) => a.harness !== 'codex' || a.provisional || keep.has(a.id));
+    agents = agents.filter((a) => a.harness !== ad.id || a.provisional || keep.has(a.id));
   }
   const rows = agents.map((a) => ({
     name: a.name,
     id: a.id,
     harness: a.harness,
     cwd: a.cwd,
-    status: (a.harness === 'claude' ? claudeStatus(a) : a.status) || 'unknown',
+    status: statusOf(a) || 'unknown',
     started: a.startedAt,
     title: a.title,
     self: self && a.id === self.id,
@@ -136,28 +127,26 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
   const unmanaged = [];
   if (includeUnmanaged) {
     const knownPids = new Set(agents.map((a) => a.pid));
-    const knownClaude = new Set(agents.filter((a) => a.harness === 'claude').map((a) => a.sessionId));
-    for (const s of claudeSessions()) {
-      if (!knownClaude.has(s.sessionId)) {
-        unmanaged.push({ name: `${s.name || s.sessionId.slice(0, 8)}`, harness: 'claude', cwd: s.cwd, status: s.status,
-          note: 'crosstalk not loaded; Claude sessions can still reach it with their built-in SendMessage', address: null });
-        knownPids.add(s.pid);
+    // Harnesses that can list their own running sessions (Claude Code) do so...
+    for (const ad of ADAPTERS.filter((x) => x.discover)) {
+      for (const u of ad.discover(agents)) {
+        unmanaged.push({ address: null, ...u, harness: ad.id });
+        if (u.pid) knownPids.add(u.pid);
       }
     }
+    // ...the rest are found by process scan.
     const procs = harnessProcesses();
-    // Codex threads register under the shared daemon's pid, so pair listed
-    // threads with open Codex windows instead of matching pids.
-    let codexPaired = agents.filter((a) => a.harness === 'codex' && !a.provisional).length;
+    const paired = Object.fromEntries(ADAPTERS.filter((x) => x.sharedHost)
+      .map((x) => [x.id, agents.filter((a) => a.harness === x.id && !a.provisional).length]));
     for (const p of procs) {
-      if (p.harness === 'codex' && p.role === 'tui' && codexPaired > 0) { codexPaired--; continue; }
-      if (knownPids.has(p.pid) || p.harness === 'claude') continue;
-      // skip helper processes whose parent is the same harness (workers, daemons)
-      if (procs.some((q) => q.pid === p.ppid && q.harness === p.harness)) continue;
+      const ad = adapterFor(p.harness);
+      if (ad && ad.discover) continue;
+      if (p.role === 'tui' && paired[p.harness] > 0) { paired[p.harness]--; continue; } // its thread is listed
+      if (knownPids.has(p.pid)) continue;
+      if (procs.some((q) => q.pid === p.ppid && q.harness === p.harness)) continue; // helper of the same harness
       if (p.role === 'daemon') continue; // background server, not a session window
-      const note = p.harness === 'codex'
-        ? 'a Codex window that has not had a turn yet; send_message to pid:N rings its doorbell (types "crosstalk: read mail [token]"), then its hooks deliver'
-        : 'crosstalk not loaded; reachable only by typing into its console (send_message with allow_keystrokes, if your user set CROSSTALK_ALLOW_KEYSTROKES=1)';
-      unmanaged.push({ name: `pid:${p.pid}`, harness: p.harness, status: 'unknown', address: `pid:${p.pid}`, note });
+      unmanaged.push({ name: `pid:${p.pid}`, harness: p.harness, status: 'unknown', address: `pid:${p.pid}`,
+        note: (ad && ad.unmanagedNote) || 'crosstalk not loaded; reachable only by typing into its console (send_message with allow_keystrokes, if your user set CROSSTALK_ALLOW_KEYSTROKES=1)' });
     }
   }
   return { rows, unmanaged };
@@ -165,13 +154,13 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
 
 export function formatList({ rows, unmanaged }, self) {
   const lines = [];
-  if (self) lines.push(`You are ${self.name} [${self.id}] (${HARNESS_LABEL[self.harness] || self.harness}). Others address you by that name.`);
+  if (self) lines.push(`You are ${self.name} [${self.id}] (${harnessLabel(self.harness)}). Others address you by that name.`);
   const peers = rows.filter((r) => !r.self);
   if (!peers.length) lines.push('\nNo other crosstalk sessions are running right now.');
   else {
     lines.push(`\nPeer sessions (${peers.length}):`);
     for (const r of peers) {
-      lines.push(`  ${r.name} [${r.id}]  ·  ${HARNESS_LABEL[r.harness] || r.harness}  ·  ${r.status}  ·  started ${ago(r.started)}`);
+      lines.push(`  ${r.name} [${r.id}]  ·  ${harnessLabel(r.harness)}  ·  ${r.status}  ·  started ${ago(r.started)}`);
       lines.push(`      cwd: ${r.cwd || '?'}${r.title ? `  ·  "${r.title}"` : ''}`);
       if (r.note) lines.push(`      note: ${r.note}`);
       if (r.outdated) lines.push(`      ⚠ ${r.outdated}`);
@@ -180,7 +169,7 @@ export function formatList({ rows, unmanaged }, self) {
   }
   if (unmanaged && unmanaged.length) {
     lines.push(`\nSessions without crosstalk (${unmanaged.length}):`);
-    for (const u of unmanaged) lines.push(`  ${u.name}  ·  ${HARNESS_LABEL[u.harness] || u.harness}  ·  ${u.status}${u.cwd ? `  ·  ${u.cwd}` : ''}\n      ${u.note}`);
+    for (const u of unmanaged) lines.push(`  ${u.name}  ·  ${harnessLabel(u.harness)}  ·  ${u.status}${u.cwd ? `  ·  ${u.cwd}` : ''}\n      ${u.note}`);
   }
   return lines.join('\n');
 }
@@ -222,12 +211,14 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
   let pidTarget = String(to).match(/^pid:(\d+)$/);
   if (pidTarget) {
     const proc = harnessProcesses().find((p) => p.pid === Number(pidTarget[1]));
-    if (proc && proc.harness === 'codex' && proc.role === 'tui' && doorbellEnabled()) {
-      // A Codex window with no thread yet: give it a provisional identity and
-      // let deliverTo ring its doorbell. Only a constant line plus a token is
-      // typed, never message content, so the keystroke switch isn't needed.
-      const prov = register({ id: makeId('codex', `tui${proc.pid}`), harness: 'codex', sessionId: `tui${proc.pid}`,
-        pid: proc.pid, provisional: true, status: 'idle', name: `codex-window-${proc.pid}` });
+    const ad = proc && adapterFor(proc.harness);
+    if (proc && proc.role === 'tui' && ad && ad.windowProvisional && doorbellEnabled()) {
+      // A window with no session yet (a fresh Codex window): give it a
+      // provisional identity and let deliverTo ring its doorbell. Only a fixed
+      // line plus a token is typed, never message content, so the user's
+      // keystroke switch isn't needed.
+      const fields = ad.windowProvisional(proc);
+      const prov = register({ id: makeId(proc.harness, fields.sessionId), harness: proc.harness, ...fields });
       to = prov.id;
       pidTarget = null;
     }
@@ -301,20 +292,13 @@ export function priorityFor(target, msg, explicit) {
   return msg.expectsReply === 'none' ? 'quiet' : 'wake';
 }
 
-const QUIET_HOW = {
-  claude: 'quiet: delivered when that session is next busy (between its tool calls)',
-  antigravity: 'quiet: delivered at its next turn (PreInvocation hook)',
-  opencode: 'quiet: delivered when that session is next busy',
-  codex: 'quiet: added to its next prompt (UserPromptSubmit hook)',
-};
-
 /** Queue one message for one target and push it through that harness's delivery path. */
 async function deliverTo(target, msg, waitSeconds) {
   enqueue(target.id, msg);
   log('queued', msg.id, `${msg.from.name} -> ${target.name}`, msg.priority === 'quiet' ? '(quiet)' : '');
   if (msg.priority === 'quiet') {
     // Nothing is pushed: the receiver picks it up at a natural turn boundary.
-    return { ok: true, delivered: false, quiet: true, how: QUIET_HOW[target.harness] || 'quiet: waits in its inbox', target: target.name };
+    return { ok: true, delivered: false, quiet: true, how: adapterFor(target.harness)?.quietHow || 'quiet: waits in its inbox', target: target.name };
   }
   // A provisional identity can be adopted by the real session between resolve
   // and enqueue; follow it so the message isn't stranded in the old inbox.
@@ -334,78 +318,51 @@ async function deliverTo(target, msg, waitSeconds) {
   const delivered = (s) => s === 'delivered';
   const taken = (s) => s === 'delivered' || s === 'leased' || s === 'dead';
 
-  if (target.harness === 'codex' && target.provisional) {
-    // A Codex window with no thread yet: ring its doorbell. Its UserPromptSubmit
-    // hook sees the token, adopts this mail for the new thread, and the Stop hook
-    // or the pump in Codex's crosstalk server hands it over.
-    let s = await waitFor(1500, taken);
-    const fresh = getAgent(target.id);
-    if (!taken(s) && fresh && !(fresh.doorbellAt && Date.now() - fresh.doorbellAt < 60000) && doorbellEnabled()) {
-      register({ id: fresh.id, harness: fresh.harness, sessionId: fresh.sessionId, doorbellAt: Date.now() });
-      try {
-        await typeIntoConsole(fresh.pid, `${DOORBELL} [${fresh.id.split('-').pop()}]`);
-        log('doorbell', fresh.name, `pid=${fresh.pid}`, msg.id);
-      } catch (e) { log('doorbell failed', fresh.name, e.message); }
-    }
-    s = await waitFor(Math.max(10, Math.min(60, waitSeconds)) * 1000, delivered);
-    return delivered(s)
-      ? { ok: true, delivered: true, how: 'doorbell rang the Codex window; delivered by its hooks', target: target.name }
-      : { ok: true, delivered: false, how: 'doorbell rang the Codex window; waiting for its turn to finish', target: target.name };
-  }
+  const ad = adapterFor(target.harness);
+  const ctx = adapterCtx();
 
-  if (target.harness === 'codex') {
-    // A thread sitting in read_messages takes it within a poll; otherwise hand
-    // it to Codex's own queue (or let the resident pump do it).
-    if (delivered(await waitFor(2500, taken))) return { ok: true, delivered: true, how: 'picked up by the Codex thread (read_messages)', target: target.name };
-    const err = await deliverAll(target, (m) => sendToCodex(target.sessionId, render(m)), 'codex-queue');
-    if (err) return { ok: false, error: `Codex rejected the message: ${err.message} (will retry)`, target: target.name };
+  // 1. A direct path from this process (Codex: codex queue; Antigravity once
+  //    attached: agentapi). A reader already waiting gets a moment first.
+  if (directPath(ad, target, ctx)) {
+    if (ad.preDeliverWaitMs && delivered(await waitFor(ad.preDeliverWaitMs, taken))) {
+      return { ok: true, delivered: true, how: 'picked up by the session itself (read_messages)', target: target.name };
+    }
+    const how = ad.reachability(target, ctx).how;
+    const err = await deliverAll(target, (m) => ad.deliver(target, m, ctx), target.harness);
+    if (err) return { target: target.name, delivered: false, ...((ad.onDeliverError && ad.onDeliverError(target, err, adapterApi)) || { ok: false, error: err.message }) };
     const s = await waitFor(1000, taken);
     return delivered(s)
-      ? { ok: true, delivered: true, how: 'queued into the Codex thread (codex queue)', target: target.name }
+      ? { ok: true, delivered: true, how, target: target.name }
       : { ok: true, delivered: false, how: `in flight (${s || 'queued'})`, target: target.name };
   }
 
-  const creds = target.harness === 'antigravity' ? agyCreds(target) : null;
-  if (creds) {
-    // The agy session attached its local agentapi endpoint: deliver now.
-    const err = await deliverAll(target,
-      (m) => sendToAntigravity(target.sessionId, render(m), `crosstalk: message from ${m.from.name}`, creds), 'agentapi');
-    if (err) {
-      // Stale endpoint (agy restarted?): forget the credentials and let the
-      // hooks deliver at the next turn, which also asks the agent to re-attach.
-      deleteSecret(target.id);
-      register({ harness: target.harness, sessionId: target.sessionId, attachAskedPid: null, receiver: { kind: 'agy-hooks', pid: null } });
-      return { ok: true, delivered: false, how: `agentapi failed (${err.message}); it will arrive at its next turn via hooks`, target: target.name };
-    }
-    return { ok: true, delivered: true, how: 'instant (Antigravity agentapi)', target: target.name };
-  }
-
-  if (target.harness === 'antigravity' && canRingDoorbell(target)) {
-    // An idle agy session with no push path only reads its inbox when a turn
-    // starts. Ring its doorbell: type one fixed line into its window so a turn
-    // starts; the PreInvocation hook then injects the real message (and asks
-    // the agent to attach for instant delivery next time).
+  // 2. A doorbell: the session only reads its inbox when a turn starts, so type
+  //    one fixed line into its window to start one; its hook delivers the mail.
+  if (ad && ad.doorbellFor && ad.doorbellFor(target, ctx)) {
     let s = await waitFor(1500, taken); // a hook already running may take it first
-    // Decide on fresh state (the snapshot may be stale, or the provisional
-    // identity may have been adopted meanwhile), and record the ring BEFORE
-    // typing so two concurrent senders can't both ring.
+    // Decide on fresh state (the snapshot may be stale, or a provisional identity
+    // may have been adopted meanwhile), and record the ring BEFORE typing so two
+    // concurrent senders can't both ring.
     const fresh = getAgent(target.id);
+    const bell = fresh && ad.doorbellFor(fresh, adapterCtx());
     let rang = false;
-    if (!taken(s) && fresh && canRingDoorbell(fresh) && !(fresh.doorbellAt && Date.now() - fresh.doorbellAt < 60000)) {
-      register({ harness: fresh.harness, sessionId: fresh.sessionId, doorbellAt: Date.now() });
+    if (!taken(s) && bell && !(fresh.doorbellAt && Date.now() - fresh.doorbellAt < 60000)) {
+      register({ id: fresh.id, harness: fresh.harness, sessionId: fresh.sessionId, doorbellAt: Date.now() });
       rang = true;
       try {
-        await typeIntoConsole(fresh.pid, DOORBELL);
+        await typeIntoConsole(fresh.pid, bell);
         log('doorbell', fresh.name, `pid=${fresh.pid}`, msg.id);
       } catch (e) { log('doorbell failed', fresh.name, e.message); }
     }
     if (!rang && !taken(s)) return { ok: true, delivered: false, how: 'queued; it arrives at its next turn (hooks)', target: target.name };
-    s = await waitFor(Math.max(5, Math.min(60, waitSeconds)) * 1000, delivered);
+    s = await waitFor(Math.max(10, Math.min(60, waitSeconds)) * 1000, delivered);
     return delivered(s)
-      ? { ok: true, delivered: true, how: 'doorbell rang its window; delivered by the PreInvocation hook', target: target.name }
-      : { ok: true, delivered: false, how: 'doorbell rang its window; waiting for its turn to start', target: target.name };
+      ? { ok: true, delivered: true, how: 'doorbell rang its window; delivered by its hooks', target: target.name }
+      : { ok: true, delivered: false, how: 'doorbell rang its window; waiting for its turn', target: target.name };
   }
 
+  // 3. A receiver inside the session (Claude's MCP server, the OpenCode plugin,
+  //    a sidecar) or the next turn's hooks pick it up.
   const reach = reachability(target);
   const s = reach.push ? await waitFor(Math.max(0, Math.min(60, waitSeconds)) * 1000, delivered) : state();
   if (delivered(s)) return { ok: true, delivered: true, how: reach.how, target: target.name };
@@ -413,31 +370,17 @@ async function deliverTo(target, msg, waitSeconds) {
 }
 
 /**
- * Push whatever is waiting for a Codex or attached-Antigravity session through
- * its direct path. Used by the resident pump in that harness's MCP server.
+ * Push whatever is waiting for a session that has a direct path (Codex, or an
+ * attached Antigravity session). Used by the resident pump in that harness's
+ * MCP server for watcher events, retries and leftovers.
  */
 export async function pushPending(a, { minAgeMs = 0 } = {}) {
-  if (a.harness === 'codex') {
-    return deliverAll(a, (m) => sendToCodex(a.sessionId, render(m)), 'codex-queue', { minAgeMs });
-  }
-  if (a.harness === 'antigravity') {
-    const creds = agyCreds(a);
-    if (!creds) return null;
-    const err = await deliverAll(a, (m) => sendToAntigravity(a.sessionId, render(m), `crosstalk: message from ${m.from.name}`, creds), 'agentapi', { minAgeMs });
-    if (err) {
-      deleteSecret(a.id);
-      register({ harness: a.harness, sessionId: a.sessionId, attachAskedPid: null, receiver: { kind: 'agy-hooks', pid: null } });
-    }
-    return err;
-  }
-  return null;
-}
-
-/** agentapi credentials for an attached agy session (secrets/, or legacy receiver fields). */
-export function agyCreds(a) {
-  if (!a.receiver || a.receiver.kind !== 'agy-agentapi' || !isAlive(a.receiver.pid)) return null;
-  const s = readSecret(a.id) || (a.receiver.ls ? a.receiver : null);
-  return s && s.ls && s.csrf ? { ls: s.ls, csrf: s.csrf, exe: s.exe || null } : null;
+  const ad = adapterFor(a.harness);
+  const ctx = adapterCtx();
+  if (!directPath(ad, a, ctx)) return null;
+  const err = await deliverAll(a, (m) => ad.deliver(a, m, ctx), a.harness, { minAgeMs });
+  if (err && ad.onDeliverError) ad.onDeliverError(a, err, adapterApi);
+  return err;
 }
 
 /**
@@ -449,7 +392,7 @@ export function watchAgent({ self, target, on = 'idle' }) {
   const r = resolve(target, { excludeId: self.id });
   if (r.error) return { ok: false, error: r.error };
   const a = r.agent;
-  const status = a.harness === 'claude' ? claudeStatus(a) : a.status;
+  const status = statusOf(a);
   if (on === 'idle' && status === 'idle') return { ok: true, already: 'idle', target: a.name };
   return { ok: true, watcherId: addWatcher(a.id, self, on), target: a.name };
 }
