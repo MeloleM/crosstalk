@@ -206,4 +206,6 @@ crosstalk aims to be Windows-native, zero-dependency, attach-only, and to push i
 
 ## License
 
-Free for non-commercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use needs a commercial license from the author.
+**Free for non-commercial use** under the [PolyForm Noncommercial License 1.0.0](LICENSE). That covers personal use, hobby projects, research, study and testing, and use by charities, schools, public research bodies and government institutions.
+
+**Commercial use needs a commercial license.** That includes using crosstalk in or for a business, and repackaging, reselling or bundling it into a paid product. To get one, contact the author through [github.com/MeloleM](https://github.com/MeloleM).

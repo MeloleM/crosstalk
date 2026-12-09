@@ -54,3 +54,7 @@ Every harness is one adapter module in [`src/adapters/`](src/adapters/). Everyth
 - Keep changes focused, and run `npm test` before pushing.
 - Explain *how you verified* the change. For anything that touches delivery, that means a live test, not only unit tests.
 - No AI co-author or "generated with" trailers in commits, please.
+
+## Licensing of contributions
+
+crosstalk is free for non-commercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE), and it is also offered under separate commercial licenses. When you submit a contribution, you confirm that you have the right to submit it. You also agree that it may be distributed under the project's license, and that the maintainer may license it under other terms, commercial licenses included.

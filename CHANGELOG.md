@@ -1,7 +1,9 @@
 # Changelog
 
-## 0.7.5
-- README only, so the npm page gets it: a 50 fps hero loop of a real doorbell delivery, and the 42-second promo video embedded as a player (also in [release v0.7.4](https://github.com/MeloleM/crosstalk/releases/tag/v0.7.4)). The code is identical to 0.7.4.
+## 0.8.0
+- **License: PolyForm Noncommercial 1.0.0.** crosstalk stays free for personal, hobby, research and educational use, and for non-profit and government organizations. Commercial use needs a commercial license from the author.
+- CONTRIBUTING: contributions may also be licensed commercially by the maintainer.
+- README: a 50 fps hero loop of a real doorbell delivery, and the 42-second promo video embedded as a player (also in [release v0.7.4](https://github.com/MeloleM/crosstalk/releases/tag/v0.7.4)). The code is identical to 0.7.4. (0.7.5 was tagged but never published to npm.)
 
 ## 0.7.4
 Fixes from Gemini's review of 0.7.2 and 0.7.3:
