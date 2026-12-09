@@ -67,10 +67,34 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     }
     check(await client.session.promptAsync({ path: { id: sessionId }, query: { directory: cwd }, body: { parts } }), 'session.promptAsync');
     if (a.provisional) {
-      try { check(await client.tui.selectSession({ body: { sessionID: sessionId } }), 'tui.selectSession'); } catch (e) { log('opencode: could not show the new session', e.message); }
+      await showSession(sessionId, cwd);
       return 'opencode new session';
     }
     return 'opencode promptAsync';
+  }
+
+  // Switch the TUI to a session. The SDK client handed to plugins differs by
+  // OpenCode version, so try what exists: tui.selectSession (newer clients), the
+  // tui.session.select event the TUI listens for, then the server route itself
+  // through the client's own transport.
+  async function showSession(sessionID, cwd) {
+    const tries = [
+      ['tui.selectSession', () => client.tui?.selectSession?.({ body: { sessionID }, query: { directory: cwd } })],
+      ['tui.publish', () => client.tui?.publish?.({ body: { type: 'tui.session.select', properties: { sessionID } }, query: { directory: cwd } })],
+      ['POST /tui/select-session', () => (client.tui?._client || client._client)?.post?.({ url: '/tui/select-session', body: { sessionID }, query: { directory: cwd }, headers: { 'Content-Type': 'application/json' } })],
+    ];
+    const errors = [];
+    for (const [how, call] of tries) {
+      try {
+        const r = await call();
+        if (r === undefined) { errors.push(`${how}: not available`); continue; }
+        check(r, how);
+        log('opencode: showed the new session via', how);
+        return true;
+      } catch (e) { errors.push(`${how}: ${e.message}`); }
+    }
+    log('opencode: could not show the new session', errors.join(' | '));
+    return false;
   }
 
   let busy = false;
