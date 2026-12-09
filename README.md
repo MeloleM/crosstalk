@@ -50,13 +50,40 @@ Sessions that do not have crosstalk loaded still show up in `list_agents include
 
 ## Install
 
-Requires Node ≥ 18. Works on Windows natively; macOS and Linux use the same code paths. The keystroke fallback is Windows-only.
+Requires Node ≥ 18. Works on Windows natively; macOS and Linux use the same code paths. The keystroke fallback is Windows-only. Every option below sets crosstalk up in **every harness it finds** on the machine; to pick specific ones, add `--only claude,codex`.
+
+**Windows (PowerShell)**
+
+```powershell
+irm https://raw.githubusercontent.com/MeloleM/crosstalk/main/install.ps1 | iex
+```
+
+**macOS / Linux**
 
 ```bash
-git clone https://github.com/MeloleM/crosstalk
-cd crosstalk
-node bin/crosstalk.js install          # or: install --only claude,antigravity --dry-run
+curl -fsSL https://raw.githubusercontent.com/MeloleM/crosstalk/main/install.sh | sh
 ```
+
+**With npm.** Both scripts above do this for you:
+
+```bash
+npm install -g github:MeloleM/crosstalk
+crosstalk install                       # add --only antigravity,codex or --dry-run
+```
+
+**No global install.** crosstalk copies itself to `~/.crosstalk/app`, so the configs it writes keep working after npx's cache is cleared:
+
+```bash
+npx -y github:MeloleM/crosstalk install
+```
+
+**Claude Code only**, as a plugin, from inside Claude Code:
+
+```
+/plugin install crosstalk --marketplace MeloleM/crosstalk
+```
+
+Pick one route per harness. The Claude Code plugin and `crosstalk install` both add the same MCP server; if you use the plugin, run `crosstalk install --only antigravity,opencode,codex` for the other harnesses.
 
 `install` edits each harness's own config. It backs up every file first, to `~/.crosstalk/backups`. It then:
 
@@ -72,7 +99,7 @@ node bin/crosstalk.js install          # or: install --only claude,antigravity -
   - runs `codex mcp add crosstalk …`, and pre-approves crosstalk's tools in `config.toml`
   - adds hooks to `~/.codex/hooks.json`. **Approve them once with `/hooks` inside Codex.**
 
-Then **restart the sessions** you want connected; harnesses load MCP servers, plugins and sidecars at startup. `node bin/crosstalk.js uninstall` reverses all of it.
+Then **restart the sessions** you want connected; harnesses load MCP servers, plugins and sidecars at startup. `crosstalk uninstall` reverses all of it.
 
 ## From a terminal
 
@@ -83,7 +110,7 @@ crosstalk poke 45140 "hello"             # Windows: type into a console window b
 crosstalk doctor                         # install state + diagnostics
 ```
 
-(`npm link` in the repo puts `crosstalk` on your PATH; otherwise use `node bin/crosstalk.js`.)
+(Working from a clone? `npm link` in the repo puts `crosstalk` on your PATH.)
 
 ## Safety model
 

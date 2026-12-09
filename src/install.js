@@ -7,8 +7,27 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HOME, ensureDirs, readJson, writeJsonAtomic } from './store.js';
 
-const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'crosstalk.js');
+const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let CLI = path.join(PKG_ROOT, 'bin', 'crosstalk.js');
 const NODE = process.execPath;
+const APP_DIR = path.join(HOME, 'app');
+
+/**
+ * Harness configs store an absolute path to crosstalk. When we run from a
+ * throwaway location (an `npx` cache), copy ourselves to ~/.crosstalk/app
+ * first so those paths keep working after the cache is cleaned.
+ */
+function stabilize() {
+  const ephemeral = /[\\/](_npx|npm-cache|\.npm)[\\/]/i.test(PKG_ROOT) || process.env.CROSSTALK_COPY === '1';
+  if (!ephemeral || PKG_ROOT === APP_DIR) return;
+  fs.rmSync(APP_DIR, { recursive: true, force: true });
+  for (const d of ['bin', 'src']) fs.cpSync(path.join(PKG_ROOT, d), path.join(APP_DIR, d), { recursive: true });
+  for (const f of ['package.json', 'README.md', 'LICENSE']) {
+    if (fs.existsSync(path.join(PKG_ROOT, f))) fs.copyFileSync(path.join(PKG_ROOT, f), path.join(APP_DIR, f));
+  }
+  CLI = path.join(APP_DIR, 'bin', 'crosstalk.js');
+  console.log(`  ✓ copied crosstalk to ${APP_DIR} (running from a temporary npx cache)`);
+}
 const H = os.homedir();
 const P = {
   claudeDir: path.join(H, '.claude'),
@@ -76,6 +95,9 @@ const harnesses = {
   claude: {
     present: () => fs.existsSync(P.claudeDir),
     install(dry) {
+      if (/\bcrosstalk@/.test(run('claude', ['plugin', 'list']).out)) {
+        return say(dry, 'Claude Code: the crosstalk plugin is installed, so no separate MCP server is added');
+      }
       if (dry) return say(dry, `claude mcp add --scope user crosstalk -- ${NODE} ${CLI} mcp`);
       run('claude', ['mcp', 'remove', '--scope', 'user', 'crosstalk']);
       const r = run('claude', ['mcp', 'add', '--scope', 'user', 'crosstalk', '--', q(NODE), q(CLI), 'mcp']);
@@ -203,6 +225,7 @@ const harnesses = {
 
 export function install({ only, dry = false } = {}) {
   ensureDirs();
+  if (!dry) stabilize();
   const names = only && only.length ? only : Object.keys(harnesses);
   console.log(`crosstalk install (${CLI})`);
   for (const n of names) {
@@ -218,6 +241,10 @@ export function install({ only, dry = false } = {}) {
 export function uninstall({ only } = {}) {
   const names = only && only.length ? only : Object.keys(harnesses);
   for (const n of names) { try { harnesses[n]?.uninstall(); } catch (e) { console.log(`  ✗ ${n}: ${e.message}`); } }
+  if (!only || !only.length) {
+    fs.rmSync(APP_DIR, { recursive: true, force: true });
+    fs.rmSync(path.join(HOME, 'install.json'), { force: true });
+  }
 }
 
 export function installedState() {

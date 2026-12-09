@@ -1,0 +1,12 @@
+{
+  "name": "crosstalk",
+  "description": "Cross-harness agent messaging for Claude Code",
+  "owner": { "name": "MeloleM" },
+  "plugins": [
+    {
+      "name": "crosstalk",
+      "source": "./",
+      "description": "list_agents + send_message across Claude Code, Antigravity (Gemini), OpenCode and Codex sessions"
+    }
+  ]
+}

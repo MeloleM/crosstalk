@@ -1,0 +1,25 @@
+{
+  "crosstalk": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/crosstalk-entry.mjs hook agy",
+        "timeout": 15
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/crosstalk-entry.mjs hook agy",
+        "timeout": 15
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./scripts/crosstalk-entry.mjs hook agy",
+        "timeout": 15
+      }
+    ]
+  }
+}

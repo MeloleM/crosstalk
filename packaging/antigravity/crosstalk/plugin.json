@@ -1,0 +1,27 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "crosstalk",
+  "displayName": "Crosstalk",
+  "version": "0.1.0",
+  "description": "Peer-to-peer list_agents and send_message across coding-agent harnesses (Claude Code, Antigravity, OpenCode, Codex).",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "List all running coding-agent sessions with crosstalk",
+    "Show my crosstalk address and delivery status",
+    "Check for waiting crosstalk messages"
+  ],
+  "author": {
+    "name": "MeloleM",
+    "url": "https://github.com/MeloleM"
+  },
+  "homepage": "https://github.com/MeloleM/crosstalk",
+  "repository": "https://github.com/MeloleM/crosstalk",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "keywords": [
+    "mcp",
+    "agents",
+    "multi-agent",
+    "ipc",
+    "cross-harness"
+  ]
+}

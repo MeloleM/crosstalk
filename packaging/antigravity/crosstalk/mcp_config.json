@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "crosstalk": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/crosstalk-entry.mjs",
+        "mcp"
+      ]
+    }
+  }
+}

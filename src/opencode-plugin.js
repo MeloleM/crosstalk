@@ -40,7 +40,11 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
       for (const a of liveAgents().filter((x) => x.harness === 'opencode' && x.pid === pid)) {
         for (const m of claim(a.id)) {
           try {
-            const res = await client.session.promptAsync({ path: { id: a.sessionId }, body: { parts: [{ type: 'text', text: render(m) }] } });
+            const res = await client.session.promptAsync({
+              path: { id: a.sessionId },
+              query: a.cwd ? { directory: a.cwd } : undefined,
+              body: { parts: [{ type: 'text', text: render(m) }] },
+            });
             if (res && res.error) throw new Error(JSON.stringify(res.error));
             log('delivered', m.id, '->', a.name, 'via opencode promptAsync');
           } catch (e) {
@@ -72,7 +76,7 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
             if (p.sessionID) await touch(p.sessionID, { status: 'idle' });
             break;
           case 'session.deleted':
-            if (p.info && p.info.id) forget(makeId('opencode', p.info.id));
+            if (p.info && p.info.id) { known.delete(p.info.id); forget(makeId('opencode', p.info.id)); }
             break;
           default:
         }
