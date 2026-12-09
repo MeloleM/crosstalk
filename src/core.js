@@ -9,6 +9,7 @@ import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChanne
 import { claudeSessions } from './identity.js';
 import { harnessProcesses, isAlive, processName } from './proc.js';
 import { render, sendToCodex, sendToAntigravity, typeIntoConsole } from './deliver.js';
+import { installedVersion, compareVersions } from './version.js';
 
 const MAX_MESSAGE = 200_000;
 const MSG_ID = /^(msg|evt)-[a-z0-9]{6,12}-[a-f0-9]{6,32}$/;
@@ -80,6 +81,14 @@ export function reachability(a) {
   }
 }
 
+/** A session whose long-running crosstalk code is older than what's installed. */
+function outdatedNote(a) {
+  const installed = installedVersion();
+  if (!a.runtimeVersion) return `running a crosstalk older than 0.6.1 (installed ${installed}); restart that session to update`;
+  return compareVersions(a.runtimeVersion, installed) < 0
+    ? `running crosstalk ${a.runtimeVersion} (installed ${installed}); restart that session to update` : null;
+}
+
 function claudeStatus(a) {
   const s = claudeSessions().find((x) => x.sessionId === a.sessionId);
   return s ? s.status : a.status;
@@ -122,6 +131,7 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
     self: self && a.id === self.id,
     delivery: reachability(a).how,
     note: a.note,
+    outdated: a.harness === 'cli' ? null : outdatedNote(a),
   }));
   const unmanaged = [];
   if (includeUnmanaged) {
@@ -164,6 +174,7 @@ export function formatList({ rows, unmanaged }, self) {
       lines.push(`  ${r.name} [${r.id}]  ·  ${HARNESS_LABEL[r.harness] || r.harness}  ·  ${r.status}  ·  started ${ago(r.started)}`);
       lines.push(`      cwd: ${r.cwd || '?'}${r.title ? `  ·  "${r.title}"` : ''}`);
       if (r.note) lines.push(`      note: ${r.note}`);
+      if (r.outdated) lines.push(`      ⚠ ${r.outdated}`);
       lines.push(`      delivery: ${r.delivery}`);
     }
   }

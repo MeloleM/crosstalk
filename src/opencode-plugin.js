@@ -6,6 +6,7 @@ import { register, liveAgents, forget, makeId, getAgent, adoptProvisional } from
 import { fireWatchers } from './threads.js';
 import { claim, requeue, enqueue, watchInboxes, log, markDelivered } from './store.js';
 import { render } from './deliver.js';
+import { VERSION } from './version.js';
 
 export const CrosstalkPlugin = async ({ client, directory }) => {
   const pid = process.pid;
@@ -29,7 +30,7 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     if (info.parentID) return; // subagent sessions are not separately addressable
     const entry = register({
       harness: 'opencode', sessionId: id, pid, cwd: info.directory || directory, title: info.title,
-      status: info.status, lastActiveAt: Date.now(), receiver: { kind: 'opencode-plugin', pid },
+      status: info.status, lastActiveAt: Date.now(), receiver: { kind: 'opencode-plugin', pid }, runtimeVersion: VERSION,
     });
     adoptProvisional('opencode', pid, entry.id); // hand over anything queued before the first session
   }
@@ -39,7 +40,7 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
   // prompt box (tui.appendPrompt + submitPrompt), which creates the session.
   register({
     id: makeId('opencode', `pid${pid}`), harness: 'opencode', sessionId: `pid${pid}`, pid, cwd: directory,
-    status: 'idle', provisional: true, receiver: { kind: 'opencode-plugin', pid },
+    status: 'idle', provisional: true, receiver: { kind: 'opencode-plugin', pid }, runtimeVersion: VERSION,
   });
 
   // Deliver a batch as ONE prompt (one text part per message), so waiting quiet

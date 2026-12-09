@@ -8,8 +8,8 @@ import { listAgents, formatList, sendMessage, readMessages, reachability, watchA
 import { claim, requeue, watchInboxes, log, markDelivered } from './store.js';
 import { postToClaude, render } from './deliver.js';
 import { hasWatchers, fireWatchers } from './threads.js';
+import { VERSION } from './version.js';
 
-const VERSION = '0.6.0';
 const SUPPORTED = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
 
 const INSTRUCTIONS = `crosstalk connects you with AI coding-agent sessions running on this machine in other harnesses (Claude Code, Antigravity/Gemini, OpenCode, Codex) and in other folders.
@@ -98,7 +98,7 @@ function ensureSelf(meta) {
   if (d.harness === 'claude') {
     const receiver = process.env.CLAUDE_CODE_MESSAGING_SOCKET
       ? { kind: 'claude-pipe', pid: process.pid } : { kind: 'inbox', pid: process.pid };
-    self = register({ harness: 'claude', sessionId: d.sessionId, pid: d.pid, cwd: d.cwd, receiver, claudeName: d.claudeName });
+    self = register({ harness: 'claude', sessionId: d.sessionId, pid: d.pid, cwd: d.cwd, receiver, claudeName: d.claudeName, runtimeVersion: VERSION });
     return self;
   }
   if (d.entry) { self = d.entry; return self; }
@@ -178,6 +178,7 @@ function startPump() {
     busy = true;
     try {
       for (const a of liveAgents().filter((x) => x.harness === host.harness && x.pid === host.pid && !x.provisional)) {
+        if (a.runtimeVersion !== VERSION) register({ harness: a.harness, sessionId: a.sessionId, runtimeVersion: VERSION });
         await pushPending(a, { minAgeMs: 3000 });
       }
     } catch (e) { log('pump error', e.message); } finally { busy = false; }
@@ -190,7 +191,7 @@ function registerAntigravityEarly() {
   if (!host || host.harness !== 'antigravity') return;
   const cmd = commandLineOf(host.pid);
   const m = cmd.match(/(?:--conversation|--resume|\s-r)[=\s]+"?([0-9a-f]{8}-[0-9a-f-]{27,})"?/i);
-  const base = { harness: 'antigravity', pid: host.pid, cwd: process.cwd(), status: 'idle', lastActiveAt: Date.now() };
+  const base = { harness: 'antigravity', pid: host.pid, cwd: process.cwd(), status: 'idle', lastActiveAt: Date.now(), runtimeVersion: VERSION };
   if (m) {
     const entry = register({ ...base, sessionId: m[1] });
     adoptProvisional('antigravity', host.pid, entry.id);

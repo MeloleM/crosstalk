@@ -8,6 +8,7 @@ import { install, uninstall, installedState } from '../src/install.js';
 import { listAgents, formatList, sendMessage, channelAction } from '../src/core.js';
 import { typeIntoConsole, findCodex } from '../src/deliver.js';
 import { HOME, log } from '../src/store.js';
+import { VERSION } from '../src/version.js';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name) => rest.includes(`--${name}`);
@@ -71,11 +72,11 @@ async function main() {
       return console.log(`typed into the console of pid ${pid}`);
     }
     case 'doctor': {
-      console.log(JSON.stringify({ home: HOME, node: process.version, codex: findCodex(), ...installedState() }, null, 2));
+      console.log(JSON.stringify({ version: VERSION, home: HOME, node: process.version, codex: findCodex(), ...installedState() }, null, 2));
       return console.log('\n' + formatList(listAgents({ includeUnmanaged: true })));
     }
     case undefined: case 'help': case '--help': case '-h': return console.log(HELP);
-    case 'version': case '--version': return console.log('0.6.0');
+    case 'version': case '--version': return console.log(VERSION);
     default: throw new Error(`unknown command "${cmd}"\n\n${HELP}`);
   }
 }

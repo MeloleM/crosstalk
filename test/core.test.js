@@ -303,3 +303,16 @@ test('quiet mail waits for a natural turn and is never pushed', async () => {
   assert.equal(m.priority, 'quiet');
   assert.match(render(m), /priority="quiet"/);
 });
+
+test('versions compare numerically and stale receivers are flagged', async () => {
+  const { compareVersions, VERSION } = await import('../src/version.js');
+  assert.equal(compareVersions('0.5.1', '0.6.0'), -1);
+  assert.equal(compareVersions('0.10.0', '0.9.9'), 1);
+  assert.equal(compareVersions(VERSION, VERSION), 0);
+  const { listAgents } = await import('../src/core.js');
+  registry.register({ harness: 'opencode', sessionId: 'ses_oldcode01', pid: alive, cwd: '/w/old', runtimeVersion: '0.0.1' });
+  registry.register({ harness: 'opencode', sessionId: 'ses_newcode01', pid: alive, cwd: '/w/new', runtimeVersion: VERSION });
+  const rows = listAgents().rows;
+  assert.match(rows.find((r) => r.cwd === '/w/old').outdated, /restart that session/);
+  assert.equal(rows.find((r) => r.cwd === '/w/new').outdated, null);
+});
