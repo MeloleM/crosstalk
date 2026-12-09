@@ -5,14 +5,16 @@ import { runMcpServer } from '../src/mcp.js';
 import { agyHook, codexHook, agyAttach } from '../src/hooks.js';
 import { runAgySidecar } from '../src/sidecar.js';
 import { install, uninstall, installedState } from '../src/install.js';
-import { listAgents, formatList, sendMessage } from '../src/core.js';
+import { listAgents, formatList, sendMessage, channelAction } from '../src/core.js';
 import { typeIntoConsole, findCodex } from '../src/deliver.js';
 import { HOME, log } from '../src/store.js';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name) => rest.includes(`--${name}`);
 const opt = (name) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : undefined; };
-const positional = () => rest.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--only', '--as'].includes(rest[i - 1])));
+const VALUE_FLAGS = ['--only', '--as', '--reply-to', '--file', '--limit'];
+const positional = () => rest.filter((a, i) => !a.startsWith('--') && !(i > 0 && VALUE_FLAGS.includes(rest[i - 1])));
+const opts = (name) => rest.flatMap((a, i) => (a === `--${name}` && rest[i + 1] ? [rest[i + 1]] : []));
 
 const HELP = `crosstalk — message AI coding-agent sessions across harnesses
 
@@ -20,7 +22,10 @@ const HELP = `crosstalk — message AI coding-agent sessions across harnesses
                                    wire crosstalk into each installed harness
   crosstalk uninstall [--only ...] remove it again
   crosstalk list [--all]           show reachable sessions (--all: also ones without crosstalk)
-  crosstalk send <to> <message>    send a message from this terminal
+  crosstalk send <to> <message>    send from this terminal; <to> = name, "a,b" or "#room"
+        [--reply-to <id>] [--no-reply] [--file <path>]...
+  crosstalk channels               list rooms
+  crosstalk history <#room> [--limit N]
   crosstalk poke <pid> <message>   type a message into a console window (Windows fallback)
   crosstalk doctor                 show install state and diagnostics
 
@@ -45,10 +50,20 @@ async function main() {
     case 'send': {
       const [to, ...words] = positional();
       if (!to || !words.length) throw new Error('usage: crosstalk send <to> <message>');
-      const from = { id: `cli-${os.userInfo().username}`, name: opt('as') || `${os.userInfo().username}@terminal`, harness: 'cli' };
-      const r = await sendMessage({ from, to, text: words.join(' '), waitSeconds: 15 });
+      const from = { id: `cli-${os.userInfo().username}`, name: opt('as') || `${os.userInfo().username}@terminal`, harness: 'cli', cwd: process.cwd() };
+      const r = await sendMessage({ from, to, text: words.join(' '), waitSeconds: 15,
+        replyTo: opt('reply-to') || null, expectsReply: flag('no-reply') ? 'none' : 'open', files: opts('file') });
       if (!r.ok) throw new Error(r.error);
-      return console.log(r.delivered ? `delivered to ${r.target} (${r.how})` : `queued for ${r.target} — ${r.how}`);
+      for (const x of r.results || []) console.log(!x.ok ? `✗ ${x.target}: ${x.error}` : x.delivered ? `delivered to ${x.target} (${x.how})` : `queued for ${x.target} — ${x.how}`);
+      if (r.note) console.log(r.note);
+      return console.log(`message id ${r.msgId}`);
+    }
+    case 'channels':
+      return console.log(channelAction({ self: { id: `cli-${os.userInfo().username}` }, action: 'list' }));
+    case 'history': {
+      const [room] = positional();
+      if (!room) throw new Error('usage: crosstalk history <#room> [--limit N]');
+      return console.log(channelAction({ self: { id: 'cli' }, action: 'history', name: room, limit: Number(opt('limit')) || 20 }));
     }
     case 'poke': {
       const [pid, ...words] = positional();
@@ -60,7 +75,7 @@ async function main() {
       return console.log('\n' + formatList(listAgents({ includeUnmanaged: true })));
     }
     case undefined: case 'help': case '--help': case '-h': return console.log(HELP);
-    case 'version': case '--version': return console.log('0.2.0');
+    case 'version': case '--version': return console.log('0.3.0');
     default: throw new Error(`unknown command "${cmd}"\n\n${HELP}`);
   }
 }

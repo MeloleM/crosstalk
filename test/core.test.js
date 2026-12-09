@@ -77,3 +77,89 @@ test('sendMessage queues for a pull-only target; readMessages drains it', async 
   assert.equal(got[0].text, 'ping');
   assert.equal((await sendMessage({ from, to: target.name, text: '   ' })).ok, false);
 });
+
+// ---------------------------------------------------------------- v0.3
+const threads = await import('../src/threads.js');
+const { watchAgent, channelAction } = await import('../src/core.js');
+const me = { id: 'cli-tester', name: 'tester@terminal', harness: 'cli', cwd: process.cwd() };
+const peerA = registry.register({ harness: 'opencode', sessionId: 'ses_aaaa1111', pid: alive, cwd: '/w/alpha', status: 'busy' });
+const peerB = registry.register({ harness: 'opencode', sessionId: 'ses_bbbb2222', pid: alive, cwd: '/w/beta', status: 'idle' });
+
+test('a reply joins its parent thread one hop deeper', async () => {
+  const first = await sendMessage({ from: me, to: peerA.name, text: 'question', waitSeconds: 0 });
+  assert.equal(first.threadId, first.msgId);
+  assert.equal(first.hop, 0);
+  const reply = await sendMessage({ from: me, to: peerA.name, text: 'follow-up', replyTo: first.msgId, waitSeconds: 0 });
+  assert.equal(reply.threadId, first.msgId);
+  assert.equal(reply.hop, 1);
+  const [, second] = await readMessages(peerA.id);
+  assert.equal(second.replyTo, first.msgId);
+  assert.match(render(second), /reply-to="msg-/);
+  assert.match(render(second), new RegExp(`thread="${first.msgId}"`));
+});
+
+test('the hop guard stops runaway reply loops', async () => {
+  const deep = { id: 'msg-deep', thread: 'msg-root', hop: threads.MAX_HOPS - 1, from: me, ts: Date.now() };
+  threads.recordMessage(deep);
+  const r = await sendMessage({ from: me, to: peerA.name, text: 'again', replyTo: 'msg-deep', waitSeconds: 0 });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /replies deep/);
+});
+
+test('expects_reply=none tells the receiver not to answer', () => {
+  const out = render({ id: 'msg-x', ts: 0, from: { id: 'claude-1', name: 'api@claude', harness: 'claude' }, text: 'fyi', expectsReply: 'none' });
+  assert.match(out, /expects-reply="none"/);
+  assert.match(out, /No reply requested/);
+  assert.doesNotMatch(out, /To answer/);
+});
+
+test('files are validated and rendered as attachments', async () => {
+  const f = path.join(process.env.CROSSTALK_HOME, 'notes.txt');
+  fs.writeFileSync(f, 'hello world');
+  const ok = await sendMessage({ from: me, to: peerB.name, text: 'see file', files: [f], waitSeconds: 0 });
+  assert.equal(ok.ok, true);
+  const [m] = await readMessages(peerB.id);
+  assert.match(render(m), /<attachments>\n- .*notes\.txt \(11 B\)\n<\/attachments>/);
+  const bad = await sendMessage({ from: me, to: peerB.name, text: 'x', files: ['nope/missing.txt'], waitSeconds: 0 });
+  assert.match(bad.error, /Attachment not found/);
+});
+
+test('comma-separated recipients each get a copy', async () => {
+  const r = await sendMessage({ from: me, to: `${peerA.name}, ${peerB.name}`, text: 'both of you', waitSeconds: 0 });
+  assert.equal(r.results.length, 2);
+  assert.equal((await readMessages(peerA.id)).length, 1);
+  assert.equal((await readMessages(peerB.id)).length, 1);
+});
+
+test('posting to a #channel fans out to live members and lands in history', async () => {
+  channelAction({ self: peerA, action: 'join', name: '#team' });
+  channelAction({ self: peerB, action: 'join', name: '#team' });
+  const r = await sendMessage({ from: me, to: '#team', text: 'standup in 5', waitSeconds: 0 });
+  assert.equal(r.results.length, 2);
+  const [a] = await readMessages(peerA.id);
+  assert.equal(a.channel, '#team');
+  assert.match(render(a), /channel="#team"/);
+  // replies from agents go back to the room, not to the individual sender
+  assert.match(render({ ...a, from: { id: 'claude-1', name: 'api@claude', harness: 'claude' } }), /to="#team"/);
+  await readMessages(peerB.id);
+  assert.match(channelAction({ self: me, action: 'history', name: '#team' }), /standup in 5/);
+  assert.match(channelAction({ self: me, action: 'list' }), /#team/);
+});
+
+test('watch_agent: idle peers answer at once; busy peers notify once', async () => {
+  assert.equal(watchAgent({ self: me, target: peerB.name }).already, 'idle');
+  const w = watchAgent({ self: me, target: peerA.name });
+  assert.ok(w.watcherId);
+  assert.equal(threads.fireWatchers(peerA, 'idle'), 1);
+  assert.equal(threads.fireWatchers(peerA, 'idle'), 0, 'one-shot');
+  const [evt] = await readMessages(me.id);
+  assert.equal(evt.kind, 'event');
+  assert.match(render(evt), /<crosstalk-event type="agent-idle"/);
+});
+
+test('a session that ends fires its exit watchers', async () => {
+  watchAgent({ self: me, target: peerA.name, on: 'exit' });
+  registry.forget(peerA.id);
+  const [evt] = await readMessages(me.id);
+  assert.equal(evt.event.type, 'agent-exit');
+});

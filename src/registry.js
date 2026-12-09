@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock } from './store.js';
 import { isAlive } from './proc.js';
+import { fireWatchers } from './threads.js';
 
 export const HARNESS_LABEL = {
   claude: 'Claude Code',
@@ -45,7 +46,9 @@ export function liveAgents() {
 }
 
 export function forget(id) {
+  const a = getAgent(id);
   try { fs.unlinkSync(agentFile(id)); } catch {}
+  if (a) { try { fireWatchers(a, 'exit'); } catch {} }
   // Leave unread mail around briefly in case the id comes back (resume); prune old.
   try {
     const dir = inboxDir(id);

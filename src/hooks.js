@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { register, getAgent, liveAgents, forget, makeId } from './registry.js';
+import { fireWatchers } from './threads.js';
 import { claim, log } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
 import { render } from './deliver.js';
@@ -113,12 +114,14 @@ export async function agyHook() {
     // Only continue a turn that ended normally. Never override a user's cancel,
     // an error, or a budget/invocation limit; the hooks deliver next turn.
     const reason = input.terminationReason;
-    if (reason && reason !== 'NO_TOOL_CALL') return out({});
-    const msgs = claim(id);
-    if (!msgs.length) return out({});
-    register({ harness: 'antigravity', sessionId: conv, status: 'busy' });
-    log('delivered', msgs.map((m) => m.id).join(','), '-> agy via Stop hook');
-    return out({ decision: 'continue', reason: msgs.map(render).join('\n\n') });
+    const msgs = !reason || reason === 'NO_TOOL_CALL' ? claim(id) : [];
+    if (msgs.length) {
+      register({ harness: 'antigravity', sessionId: conv, status: 'busy' });
+      log('delivered', msgs.map((m) => m.id).join(','), '-> agy via Stop hook');
+      return out({ decision: 'continue', reason: msgs.map(render).join('\n\n') });
+    }
+    fireWatchers(getAgent(id), 'idle'); // the turn really ended
+    return out({});
   }
   return out({});
 }
@@ -149,6 +152,7 @@ export async function codexHook() {
       log('delivered', msgs.map((m) => m.id).join(','), '-> codex via Stop hook');
       return out({ decision: 'block', reason: msgs.map(render).join('\n\n') });
     }
+    fireWatchers(getAgent(id), 'idle');
   }
   return out({});
 }

@@ -15,14 +15,22 @@ It is **not a meta-harness**: nothing wraps your agents, and it **never spawns a
 
 ## What the agents get
 
-Every harness gets the same MCP server with four tools:
+Every harness gets the same MCP server with six tools:
 
 | Tool | What it does |
 |---|---|
-| `list_agents` | Sessions on this machine you can message: address, harness, folder, busy/idle, how delivery works. |
-| `send_message` | Send text to a session by name. An idle recipient starts a new turn with it; a busy one reads it between tool calls. |
+| `list_agents` | Sessions on this machine you can message: address, harness, folder, busy/idle, role note, how delivery works. |
+| `send_message` | Send text to a session, to several (`"a, b"`), or to a `#channel`. An idle recipient starts a new turn with it; a busy one reads it between tool calls. Optional `reply_to` (threads), `expects_reply` (`open`/`once`/`none`), `files` (attachments), `notify_when_idle`. |
+| `watch_agent` | Get one `<crosstalk-event>` when a peer finishes its turn (`idle`) or ends (`exit`), so you don't have to poll. |
+| `channel` | Group rooms: `join`, `leave`, `list`, `history`. Late joiners can catch up on a room's history. |
 | `read_messages` | Pull fallback: fetch waiting messages, optionally blocking until one arrives. |
-| `whoami` | This session's address (and `set_name` to pick a nicer one). |
+| `whoami` | This session's address. `set_name` picks a nicer one; `set_note` tells peers your role ("reviewer; owns docs/"). |
+
+**Built-in loop protection:**
+
+- **Threads.** Every message has an id, and `reply_to` chains replies into a thread. A thread is refused once it is 20 replies deep, because that usually means two agents are looping.
+- **`expects_reply="none"`.** The receiver is told not to answer, so FYIs and acknowledgements don't start ping-pong.
+- **Rate limit.** Each sender may send at most 30 messages per recipient per 10 minutes.
 
 A message arrives looking like this, whatever harness sent it:
 

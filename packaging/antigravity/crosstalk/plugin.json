@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "crosstalk",
   "displayName": "Crosstalk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Peer-to-peer list_agents and send_message across coding-agent harnesses (Claude Code, Antigravity, OpenCode, Codex).",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

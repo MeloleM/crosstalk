@@ -2,7 +2,8 @@
 // messages with the in-process SDK client (session.promptAsync), which starts a
 // turn in an idle session or queues behind a running one.
 // Installed as ~/.config/opencode/plugins/crosstalk.js, which re-exports this.
-import { register, liveAgents, forget, makeId } from './registry.js';
+import { register, liveAgents, forget, makeId, getAgent } from './registry.js';
+import { fireWatchers } from './threads.js';
 import { claim, requeue, watchInboxes, log } from './store.js';
 import { render } from './deliver.js';
 
@@ -73,7 +74,11 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
             if (p.sessionID) await touch(p.sessionID, { status: p.status && p.status.type === 'idle' ? 'idle' : 'busy' });
             break;
           case 'session.idle':
-            if (p.sessionID) await touch(p.sessionID, { status: 'idle' });
+            if (p.sessionID) {
+              await touch(p.sessionID, { status: 'idle' });
+              const a = getAgent(makeId('opencode', p.sessionID));
+              if (a) fireWatchers(a, 'idle');
+            }
             break;
           case 'session.deleted':
             if (p.info && p.info.id) { known.delete(p.info.id); forget(makeId('opencode', p.info.id)); }

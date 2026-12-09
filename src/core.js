@@ -1,6 +1,11 @@
-// list_agents / send_message / read_messages, shared by the MCP server and the CLI.
+// list_agents / send_message / read_messages / watch_agent / channels, shared by
+// the MCP server and the CLI.
+import fs from 'node:fs';
+import path from 'node:path';
 import { enqueue, claim, requeue, pending, wasClaimed, newId, log } from './store.js';
 import { liveAgents, resolve, register, HARNESS_LABEL } from './registry.js';
+import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
+import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
 import { claudeSessions } from './identity.js';
 import { harnessProcesses, isAlive } from './proc.js';
 import { render, sendToCodex, sendToAntigravity, typeIntoConsole } from './deliver.js';
@@ -87,6 +92,7 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
     title: a.title,
     self: self && a.id === self.id,
     delivery: reachability(a).how,
+    note: a.note,
   }));
   const unmanaged = [];
   if (includeUnmanaged) {
@@ -121,6 +127,7 @@ export function formatList({ rows, unmanaged }, self) {
     for (const r of peers) {
       lines.push(`  ${r.name} [${r.id}]  ·  ${HARNESS_LABEL[r.harness] || r.harness}  ·  ${r.status}  ·  started ${ago(r.started)}`);
       lines.push(`      cwd: ${r.cwd || '?'}${r.title ? `  ·  "${r.title}"` : ''}`);
+      if (r.note) lines.push(`      note: ${r.note}`);
       lines.push(`      delivery: ${r.delivery}`);
     }
   }
@@ -132,30 +139,87 @@ export function formatList({ rows, unmanaged }, self) {
 }
 
 /**
- * Send text from one agent to another. Always lands in the target's inbox
- * first (durable), then either the sender delivers it directly (Codex) or the
- * receiver living inside the target session picks it up.
+ * Send text from one agent to one or more others.
+ *   to: a name, "name [id]", "#channel", or several names separated by commas.
+ *   replyTo: id of the message being answered (joins its thread, one hop deeper).
+ *   expectsReply: 'open' (default) | 'once' | 'none' (receiver is told not to answer).
+ *   files: local paths the receiver should read (rendered as an <attachments> block).
+ *   notifyWhenIdle: also get one <crosstalk-event> when each recipient next goes idle.
+ * Returns { ok, msgId, threadId, hop, results: [{ target, ok, delivered, how, error }] }
+ * plus, for a single recipient, that recipient's fields at the top level.
  */
-export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeystrokes = false }) {
+export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeystrokes = false,
+  replyTo = null, expectsReply = 'open', files = [], notifyWhenIdle = false }) {
   if (!text || !String(text).trim()) return { ok: false, error: 'Message is empty.' };
-  if (String(text).length > MAX_MESSAGE) return { ok: false, error: `Message too long (${text.length} chars, max ${MAX_MESSAGE}). Put it in a file and send the path.` };
-  const msg = { id: newId('msg'), ts: Date.now(), from: { id: from.id, name: from.name, harness: from.harness }, text: String(text) };
+  if (String(text).length > MAX_MESSAGE) return { ok: false, error: `Message too long (${text.length} chars, max ${MAX_MESSAGE}). Attach it as a file instead.` };
+  if (!['open', 'once', 'none'].includes(expectsReply)) return { ok: false, error: 'expects_reply must be "open", "once" or "none".' };
+
+  const id = newId('msg');
+  const { thread, hop } = threadFor(id, replyTo);
+  if (hop >= MAX_HOPS) {
+    return { ok: false, error: `This thread is ${hop} replies deep (limit ${MAX_HOPS}), which usually means two agents are looping. Start a new message without reply_to if the conversation really needs to continue, or check with your user.` };
+  }
+  const attached = [];
+  for (const f of files || []) {
+    const p = path.resolve(from.cwd || process.cwd(), String(f));
+    let st;
+    try { st = fs.statSync(p); } catch { return { ok: false, error: `Attachment not found: ${p}` }; }
+    if (!st.isFile()) return { ok: false, error: `Attachment is not a file: ${p}` };
+    attached.push({ path: p, size: st.size });
+  }
+  const msg = { id, ts: Date.now(), from: { id: from.id, name: from.name, harness: from.harness }, text: String(text),
+    thread, hop, replyTo: replyTo || null, expectsReply, files: attached };
 
   const pidTarget = String(to).match(/^pid:(\d+)$/);
   if (pidTarget) {
     if (!allowKeystrokes) return { ok: false, error: `${to} has no crosstalk receiver. Re-send with allow_keystrokes=true to type the message into its console window (it appears as if your user typed it).` };
     await typeIntoConsole(Number(pidTarget[1]), render(msg));
     log('sent-keystrokes', from.name, to, msg.id);
-    return { ok: true, delivered: true, how: 'typed into the console window', target: to };
+    return { ok: true, delivered: true, how: 'typed into the console window', target: to, msgId: id, threadId: thread };
   }
 
-  const r = resolve(to, { excludeId: from.id });
-  if (r.error) return { ok: false, error: r.error };
-  const target = r.agent;
-  if (rateLimited(from.id, target.id)) return { ok: false, error: `Too many messages to ${target.name} in the last 10 minutes. Batch them into one message or wait.` };
+  // Work out the recipients.
+  let targets = [];
+  const t = String(to || '').trim();
+  if (t.startsWith('#')) {
+    let room;
+    try { room = normalizeChannel(t); } catch (e) { return { ok: false, error: e.message }; }
+    joinChannel(room, from.id); // posting to a room makes you a member
+    const live = new Map(liveAgents().map((a) => [a.id, a]));
+    targets = channelMembers(room).filter((mid) => mid !== from.id && live.has(mid)).map((mid) => live.get(mid));
+    msg.channel = room;
+    msg.to = room;
+    appendHistory(room, msg);
+    if (!targets.length) {
+      recordMessage(msg);
+      return { ok: true, msgId: id, threadId: thread, hop, results: [], note: `Posted to ${room}, which has no other live members yet; it is in the room's history.` };
+    }
+  } else {
+    for (const one of t.split(',').map((s) => s.trim()).filter(Boolean)) {
+      const r = resolve(one, { excludeId: from.id });
+      if (r.error) return { ok: false, error: r.error };
+      if (!targets.some((x) => x.id === r.agent.id)) targets.push(r.agent);
+    }
+    if (!targets.length) return { ok: false, error: 'No recipient given.' };
+    msg.to = targets.map((x) => x.name);
+  }
+  recordMessage(msg);
 
+  const results = await Promise.all(targets.map(async (target) => {
+    if (rateLimited(from.id, target.id)) return { ok: false, target: target.name, error: `Too many messages to ${target.name} in the last 10 minutes. Batch them into one message or wait.` };
+    if (notifyWhenIdle) addWatcher(target.id, from, 'idle');
+    try { return await deliverTo(target, msg, waitSeconds); } catch (e) { return { ok: false, target: target.name, error: e.message }; }
+  }));
+  const out = { ok: results.some((r) => r.ok), msgId: id, threadId: thread, hop, results };
+  if (results.length === 1 && !msg.channel) Object.assign(out, results[0]);
+  if (!out.ok && !out.error) out.error = results.map((r) => r.error).filter(Boolean).join('; ');
+  return out;
+}
+
+/** Queue one message for one target and push it through that harness's delivery path. */
+async function deliverTo(target, msg, waitSeconds) {
   const file = enqueue(target.id, msg);
-  log('queued', msg.id, `${from.name} -> ${target.name}`);
+  log('queued', msg.id, `${msg.from.name} -> ${target.name}`);
 
   if (target.harness === 'codex') {
     // If the thread is sitting in read_messages it claims the file within a
@@ -187,6 +251,47 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
   while (reach.push && Date.now() < deadline && !wasClaimed(file)) await new Promise((res) => setTimeout(res, 250));
   if (wasClaimed(file)) return { ok: true, delivered: true, how: reach.how, target: target.name };
   return { ok: true, delivered: false, how: reach.how, target: target.name, queuedFor: pending(target.id).length };
+}
+
+/**
+ * One-shot notification when another session goes idle (finishes its turn) or
+ * exits. If it is already idle there is nothing to wait for, so say so.
+ */
+export function watchAgent({ self, target, on = 'idle' }) {
+  if (!['idle', 'exit'].includes(on)) return { ok: false, error: 'on must be "idle" or "exit".' };
+  const r = resolve(target, { excludeId: self.id });
+  if (r.error) return { ok: false, error: r.error };
+  const a = r.agent;
+  const status = a.harness === 'claude' ? claudeStatus(a) : a.status;
+  if (on === 'idle' && status === 'idle') return { ok: true, already: 'idle', target: a.name };
+  return { ok: true, watcherId: addWatcher(a.id, self, on), target: a.name };
+}
+
+/** The `channel` tool: join / leave / list / history. */
+export function channelAction({ self, action, name, limit = 20 }) {
+  const live = new Map(liveAgents().map((a) => [a.id, a]));
+  const who = (ids) => ids.map((id) => live.get(id)?.name).filter(Boolean);
+  if (action === 'list') {
+    const rooms = listChannels();
+    if (!rooms.length) return 'No channels yet. Create one by joining it or by sending to "#name".';
+    return rooms.map((c) => {
+      const members = who(c.members);
+      return `${c.name}  ·  ${members.length} live member(s)${members.length ? `: ${members.join(', ')}` : ''}${c.members.includes(self.id) ? '  ·  you are a member' : ''}`;
+    }).join('\n');
+  }
+  if (!name) throw new Error(`channel ${action} needs a name`);
+  const room = normalizeChannel(name);
+  if (action === 'join') {
+    const c = joinChannel(room, self.id);
+    return `Joined ${room}. Live members: ${who(c.members).join(', ') || 'just you'}. Send to "${room}" to reach all of them.`;
+  }
+  if (action === 'leave') { leaveChannel(room, self.id); return `Left ${room}.`; }
+  if (action === 'history') {
+    const msgs = channelHistory(room, Math.max(1, Math.min(200, Number(limit) || 20)));
+    if (!msgs.length) return `${room} has no history yet.`;
+    return msgs.map((m) => `[${new Date(m.ts).toISOString()}] ${m.from.name} (id ${m.id}): ${m.text.length > 600 ? `${m.text.slice(0, 600)}…` : m.text}`).join('\n\n');
+  }
+  throw new Error('action must be join, leave, list or history');
 }
 
 /** Drain this agent's inbox, optionally waiting for the first message. */
