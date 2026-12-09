@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.7.5
-- README only, so the npm page gets it: a hero loop of a real doorbell delivery, and the 42-second promo video ([release v0.7.4](https://github.com/MeloleM/crosstalk/releases/tag/v0.7.4)). The code is identical to 0.7.4.
+- README only, so the npm page gets it: a 50 fps hero loop of a real doorbell delivery, and the 42-second promo video embedded as a player (also in [release v0.7.4](https://github.com/MeloleM/crosstalk/releases/tag/v0.7.4)). The code is identical to 0.7.4.
 
 ## 0.7.4
 Fixes from Gemini's review of 0.7.2 and 0.7.3:
