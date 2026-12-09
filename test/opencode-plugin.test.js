@@ -23,8 +23,10 @@ const client = {
   tui: {
     appendPrompt: async ({ body }) => { calls.push({ kind: 'append', text: body.text }); return {}; },
     submitPrompt: async () => { calls.push({ kind: 'submit' }); return {}; },
+    selectSession: async ({ body }) => { calls.push({ kind: 'select', id: body.sessionID }); return { data: true }; },
   },
   session: {
+    create: async ({ query }) => { calls.push({ kind: 'create', directory: query && query.directory }); return { data: { id: 'ses_test1', directory: dir, title: 'test' } }; },
     get: async ({ path: p }) => ({ data: { id: p.id, directory: dir, title: 'test' } }),
     promptAsync: async ({ path: p, body }) => {
       if (failPrompts) return { error: { name: 'ServerDown' } };
@@ -47,7 +49,7 @@ const QUIET_WINDOW = 1800; // longer than the plugin's 1.5 s inbox poll
 const hooks = await CrosstalkPlugin({ client, directory: dir });
 const provId = registry.makeId('opencode', `pid${process.pid}`);
 
-test('before the first session: quiet waits, then rides along in the TUI prompt', async () => {
+test('before the first session: quiet waits, then rides along in a session crosstalk creates (never the prompt box)', async () => {
   assert.ok(registry.getAgent(provId)?.provisional, 'provisional identity registered at load');
   store.enqueue(provId, msg('QUIET-ONE', 'quiet'));
   await sleep(QUIET_WINDOW);
@@ -55,13 +57,17 @@ test('before the first session: quiet waits, then rides along in the TUI prompt'
 
   store.enqueue(provId, msg('WAKE-ONE'));
   store.enqueue(provId, msg('WAKE-ONE-B'));
-  assert.ok(await waitFor(() => calls.some((c) => c.kind === 'submit')), 'wake message submitted');
-  const appends = calls.filter((c) => c.kind === 'append');
-  assert.equal(appends.length, 1, 'one TUI submission');
-  assert.match(appends[0].text, /WAKE-ONE/);
-  assert.match(appends[0].text, /QUIET-ONE/, 'quiet mail rode along');
-  assert.match(appends[0].text, /WAKE-ONE-B/, 'a second wake message shares the submission (no second TUI submit)');
-  assert.ok(appends[0].text.indexOf('WAKE-ONE') < appends[0].text.indexOf('QUIET-ONE'), 'wake message first');
+  assert.ok(await waitFor(() => calls.some((c) => c.kind === 'select')), 'session created, prompted and shown');
+  assert.deepEqual(calls.map((c) => c.kind), ['create', 'prompt', 'select'], 'nothing typed into the prompt box');
+  assert.equal(calls[0].directory, dir);
+  const prompt = calls[1];
+  assert.equal(prompt.id, 'ses_test1');
+  assert.equal(calls[2].id, 'ses_test1', 'the TUI is switched to the new session');
+  const all = prompt.texts.join('\n');
+  assert.equal(prompt.texts.length, 3, 'one prompt: both wake messages and the quiet one');
+  assert.ok(all.indexOf('WAKE-ONE') < all.indexOf('QUIET-ONE'), 'wake mail first, quiet mail rides along');
+  assert.match(all, /WAKE-ONE-B/);
+  assert.equal(registry.getAgent(provId), null, 'provisional identity adopted by the new session');
   assert.deepEqual(store.pending(provId), [], 'nothing left behind');
 });
 
@@ -70,7 +76,6 @@ test('after the session exists: quiet waits while idle, rides along with the nex
   await hooks.event({ event: { type: 'session.status', properties: { sessionID: 'ses_test1', status: { type: 'idle' } } } });
   const id = registry.makeId('opencode', 'ses_test1');
   assert.ok(registry.getAgent(id), 'real session registered');
-  assert.equal(registry.getAgent(provId), null, 'provisional identity adopted');
 
   calls.length = 0;
   store.enqueue(id, msg('QUIET-TWO', 'quiet'));

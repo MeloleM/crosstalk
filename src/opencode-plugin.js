@@ -39,30 +39,37 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
   }
 
   // Until the TUI has a session there is no session id to prompt, so register a
-  // provisional identity right away; messages to it go through the TUI's own
-  // prompt box (tui.appendPrompt + submitPrompt), which creates the session.
+  // provisional identity right away. A message to it creates a session through
+  // the SDK and shows it in the TUI (see deliver).
   register({
     id: makeId('opencode', `pid${pid}`), harness: 'opencode', sessionId: `pid${pid}`, pid, cwd: directory,
     status: 'idle', provisional: true, receiver: { kind: 'opencode-plugin', pid }, runtimeVersion: VERSION,
   });
 
+  const check = (r, what) => { if (r && r.error) throw new Error(`${what}: ${JSON.stringify(r.error)}`); return r && (r.data ?? r); };
+
   // Deliver a batch as ONE prompt (one text part per message), so waiting quiet
   // mail rides along with the wake message instead of costing a turn of its own.
   async function deliver(a, msgs) {
-    const texts = msgs.map(render);
+    const parts = msgs.map(render).map((text) => ({ type: 'text', text }));
+    const cwd = a.cwd || directory;
+    let sessionId = a.sessionId;
     if (a.provisional) {
-      const r1 = await client.tui.appendPrompt({ body: { text: texts.join('\n\n') } });
-      if (r1 && r1.error) throw new Error(JSON.stringify(r1.error));
-      const r2 = await client.tui.submitPrompt();
-      if (r2 && r2.error) throw new Error(JSON.stringify(r2.error));
-      return 'opencode tui prompt';
+      // No session yet. Never type into the TUI's prompt box: the user may be
+      // writing in it, and the message would land in their draft unsent.
+      // Create the session ourselves, register it (which hands over anything
+      // else queued), prompt it, then show it in the TUI.
+      const s = check(await client.session.create({ body: {}, query: { directory: cwd } }), 'session.create');
+      if (!s || !s.id) throw new Error('session.create returned no session id');
+      sessionId = s.id;
+      known.set(sessionId, { ...(known.get(sessionId) || {}), directory: s.directory || cwd, title: s.title });
+      await touch(sessionId);
     }
-    const res = await client.session.promptAsync({
-      path: { id: a.sessionId },
-      query: a.cwd ? { directory: a.cwd } : undefined,
-      body: { parts: texts.map((text) => ({ type: 'text', text })) },
-    });
-    if (res && res.error) throw new Error(JSON.stringify(res.error));
+    check(await client.session.promptAsync({ path: { id: sessionId }, query: { directory: cwd }, body: { parts } }), 'session.promptAsync');
+    if (a.provisional) {
+      try { check(await client.tui.selectSession({ body: { sessionID: sessionId } }), 'tui.selectSession'); } catch (e) { log('opencode: could not show the new session', e.message); }
+      return 'opencode new session';
+    }
     return 'opencode promptAsync';
   }
 

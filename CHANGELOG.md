@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.1
+- **OpenCode:** a message to an OpenCode window that has no session yet no longer goes through the TUI prompt box. Typing into the box broke delivery when the user was writing in it: the message landed in their draft unsent, but was logged as delivered. crosstalk now creates the session through the SDK, prompts it, and switches the TUI to it (`tui.selectSession`).
+
 ## 0.8.0
 - **License: PolyForm Noncommercial 1.0.0.** crosstalk stays free for personal, hobby, research and educational use, and for non-profit and government organizations. Commercial use needs a commercial license from the author.
 - CONTRIBUTING: contributions may also be licensed commercially by the maintainer.
