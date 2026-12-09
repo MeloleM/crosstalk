@@ -1,8 +1,7 @@
 // Harnesses whose sessions register under a shared background host (Codex's
 // app-server daemon) keep closed windows' threads looking alive. These tests
-// pin down what happens to such leftovers: hidden, never addressable, retired
-// after 30 idle minutes (freeing the name), and the live thread takes back the
-// plain folder@harness name while still answering to its old suffixed one.
+// pin down what happens to such leftovers, with and without the host's own
+// answer about which sessions are live, and how names recover afterwards.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,47 +10,69 @@ import path from 'node:path';
 
 process.env.CROSSTALK_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'crosstalk-shared-'));
 process.env.CROSSTALK_DOORBELL = '0';
+process.env.CROSSTALK_CODEX_LOADED = '0';
 const { registerAdapter } = await import('../src/adapters/index.js');
 const registry = await import('../src/registry.js');
 const { visibleAgents, addressableAgents } = await import('../src/core.js');
 
-// A shared-host harness whose one "window" is this test process. It matches any
-// executable not claimed by a built-in adapter (process names differ by OS), and
-// calls every process except this one a background daemon, so exactly one
-// window is open.
-registerAdapter({
-  id: 'sharedfake', label: 'Shared fake', short: 'sf', exe: /.*/, sharedHost: true,
-  isDaemon: (p) => p.pid !== process.pid,
-  capabilities: { wake: 'none', quiet: 'none' },
-  reachability: () => ({ how: 'test' }),
-});
-
+// Fake shared-host harnesses whose one "window" is this test process. Each
+// matches any executable not claimed by a built-in adapter (process names
+// differ by OS) and calls every process except this one a background daemon,
+// so exactly one window is open.
+function fakeHarness(id, short, state) {
+  registerAdapter({
+    id, label: id, short, sharedHost: true,
+    get exe() { return state.scanSees ? /.*/ : /^$/; },
+    isDaemon: (p) => p.pid !== process.pid,
+    ...(state.answers ? { liveSessions: () => state.live } : {}),
+    capabilities: { wake: 'none', quiet: 'none' },
+    reachability: () => ({ how: 'test' }),
+  });
+}
 const MIN = 60e3;
-const thread = (sessionId, idleMin) => registry.register({
-  harness: 'sharedfake', sessionId, pid: process.pid, cwd: '/w/shared', status: 'idle', lastActiveAt: Date.now() - idleMin * MIN,
+const thread = (harness, sessionId, cwd, idleMin) => registry.register({
+  harness, sessionId, pid: process.pid, cwd, status: 'idle', lastActiveAt: Date.now() - idleMin * MIN,
 });
+const ids = (list, harness) => list.filter((a) => a.harness === harness).map((a) => a.id).sort();
 
-test('leftover threads: hidden, unaddressable, retired after 30 idle minutes; the live one takes the plain name back', () => {
-  const old = thread('thread-old', 120); // a closed window's thread, registered first
-  assert.equal(old.name, 'shared@sf');
-  const mid = thread('thread-mid', 5); // left over minutes ago
-  const live = thread('thread-live', 0); // the open window's current thread
-  assert.match(live.name, /^shared@sf-/, 'the plain name was taken when it registered');
+test('the host says which threads are live: leftovers are unaddressable, retired after 10 idle minutes, and the name comes back', () => {
+  const host = { scanSees: true, answers: true, live: new Set(['t-live', 't-window-b']) };
+  fakeHarness('exact', 'ex', host);
+  const old = thread('exact', 't-old', '/w/exact', 120); // a closed window's thread, registered first
+  assert.equal(old.name, 'exact@ex');
+  const mid = thread('exact', 't-mid', '/w/exact', 5); // closed 5 minutes ago
+  const windowB = thread('exact', 't-window-b', '/w/other', 35); // an open window, idle 35 minutes
+  const fresh = thread('exact', 't-fresh', '/w/exact', 0); // started a moment ago (the host's cached answer predates it)
+  const live = thread('exact', 't-live', '/w/exact', 0);
+  assert.match(live.name, /^exact@ex-/, 'the plain name was taken when it registered');
   const suffixed = live.name;
 
-  const visible = visibleAgents().filter((a) => a.harness === 'sharedfake');
-  assert.deepEqual(visible.map((a) => a.id), [live.id], 'one window: only the most recent thread is visible');
-  assert.equal(registry.getAgent(old.id), null, 'idle 2h: retired for good');
-  assert.ok(registry.getAgent(mid.id), 'idle 5m: hidden but kept (its window may come back)');
-  assert.ok(registry.resolve(mid.name, { agents: addressableAgents() }).error, 'a hidden leftover is not addressable');
+  assert.deepEqual(ids(visibleAgents(), 'exact'), [fresh.id, live.id, windowB.id].sort(), 'the host decides, not recency');
+  assert.ok(registry.getAgent(windowB.id), 'an open but long-idle window is never retired');
+  assert.equal(registry.getAgent(old.id), null, 'not loaded, idle 2h: retired');
+  assert.ok(registry.getAgent(mid.id), 'not loaded, idle 5m: hidden but kept for now');
+  assert.ok(registry.resolve(mid.name, { agents: addressableAgents() }).error, 'a leftover is not addressable');
 
   // The live thread's next refresh (any hook) takes back the freed plain name...
-  const refreshed = registry.register({ harness: 'sharedfake', sessionId: 'thread-live', status: 'busy' });
-  assert.equal(refreshed.name, 'shared@sf');
+  const refreshed = registry.register({ harness: 'exact', sessionId: 't-live', status: 'busy' });
+  assert.equal(refreshed.name, 'exact@ex');
   assert.deepEqual(refreshed.aliases, [suffixed]);
   // ...and peers reach it by either name.
-  assert.equal(registry.resolve('shared@sf', { agents: addressableAgents() }).agent?.id, live.id);
+  assert.equal(registry.resolve('exact@ex', { agents: addressableAgents() }).agent?.id, live.id);
   assert.equal(registry.resolve(suffixed, { agents: addressableAgents() }).agent?.id, live.id);
+  host.scanSees = false; // hand the processes to the next test's harness
+});
+
+test('the host cannot answer: pairing with open windows only hides, and a failed process scan hides nothing', () => {
+  const host = { scanSees: true, answers: false };
+  fakeHarness('guess', 'gs', host);
+  const old = thread('guess', 'g-old', '/w/guess', 120);
+  const now = thread('guess', 'g-now', '/w/guess', 0);
+  assert.deepEqual(ids(visibleAgents(), 'guess'), [now.id], 'one window: the most recent thread');
+  assert.ok(registry.getAgent(old.id), 'a guess never retires anything');
+
+  host.scanSees = false; // the process scan came back without the host (a PowerShell hiccup, say)
+  assert.deepEqual(ids(addressableAgents(), 'guess'), [now.id, old.id].sort(), 'no evidence: hide nothing');
 });
 
 test('a suffixed name stays while another live session holds the plain one', () => {
@@ -66,4 +87,12 @@ test('a suffixed name stays while another live session holds the plain one', () 
   const after = registry.register({ harness: 'opencode', sessionId: 'ses_namehold_b', status: 'idle' });
   assert.equal(after.name, 'hold@opencode', 'freed: taken back');
   assert.deepEqual(after.aliases, [b.name]);
+});
+
+test('an alias two sessions share is reported as ambiguous, not guessed', () => {
+  const x = registry.register({ harness: 'opencode', sessionId: 'ses_alias_x', pid: process.pid, cwd: '/w/alias-x', aliases: ['shared-alias'] });
+  const y = registry.register({ harness: 'opencode', sessionId: 'ses_alias_y', pid: process.pid, cwd: '/w/alias-y', aliases: ['shared-alias'] });
+  const r = registry.resolve('shared-alias');
+  assert.ok(r.error, 'ambiguous');
+  assert.match(r.error, new RegExp(`${x.id}.*${y.id}|${y.id}.*${x.id}`));
 });

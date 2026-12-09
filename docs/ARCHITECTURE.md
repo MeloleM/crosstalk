@@ -286,7 +286,11 @@ One module per harness under `src/adapters/<id>.js`, default-exporting this obje
 
 **Names** are `<folder>@<short>`. A session that registers while another live session holds that name gets `-xxxx` (from its id). Once the plain name is free, its next refresh takes the name back and keeps the suffixed one in `aliases`, which `resolve` honours, so peers that learned either name still reach it. (Implemented in 0.7.3.)
 
-**Shared hosts (Codex).** Threads register under the app-server daemon's pid, which outlives the windows, so a closed window's thread still looks alive. `core.js:addressableAgents` counts the open TUI windows and treats only that many of the most recently active threads as live. A leftover thread can't be addressed or listed. Once it has been idle for 30 minutes it is retired (`forget`), which frees its name. Retiring requires the process scan to have seen the host pid, so a failed scan retires nothing. (Implemented in 0.7.3.)
+**Shared hosts (Codex).** Threads register under the app-server daemon's pid, which outlives the windows, so a closed window's thread still looks alive. `core.js:addressableAgents` decides which threads are live:
+- **Exact path.** The adapter's optional `liveSessions()` asks the host. For Codex it runs `src/adapters/codex-loaded.js`, which sends `thread/loaded/list` to the daemon over `codex app-server proxy` (a WebSocket carrying JSON-RPC), takes about 0.2 s and is cached for 5 s. A thread the daemon hasn't loaded can't be addressed or listed. After 10 idle minutes it is retired (`forget`), which frees its name. A thread active in the last minute always counts as live, since the cached answer may predate it.
+- **Fallback, when the host can't answer.** The most recently active N threads count as live, where N is the number of open windows. Codex's one-shot subcommands (`queue`, `exec`, `mcp`, ...) aren't counted as windows. This is a guess, so it only hides threads and never retires one. It hides nothing whose host process the scan didn't see.
+
+(Implemented in 0.7.3, and made exact in 0.7.4 after Gemini's review.)
 
 **Liveness has three states.**
 

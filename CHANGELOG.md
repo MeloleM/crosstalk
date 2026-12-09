@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.4
+Fixes from Gemini's review of 0.7.2 and 0.7.3:
+- **Codex liveness comes from the daemon.** It is now asked which threads are loaded (`thread/loaded/list` over `codex app-server proxy`). That replaced 0.7.3's window-count guess, which could retire the thread of an open but long-idle window after `/new` in another one, and could hide every thread when the process scan failed. The guess remains as a fallback when the daemon can't be asked, but it only hides threads and never retires one. Codex one-shot subcommands (`queue`, `exec`, `mcp`, ...) no longer count as windows.
+- **Names:** choosing or taking back a name is serialized across processes, so two sessions can't both take the same freed name. An alias shared by two sessions is reported as ambiguous.
+- **OpenCode:** everything waiting goes into one prompt (one TUI submission before the first session exists).
+- **Failed batches:** when a delivery fails, the rest of the batch waits out the same backoff instead of being retried right away. This applies to all harnesses.
+- Tests set `CROSSTALK_CODEX_LOADED=0` so they never query a real Codex daemon.
+
 ## 0.7.3
 - **Stable names.** A session that got a `-xxxx` suffix (because another session held `folder@harness` when it registered) takes the plain name back once it is free, and still answers to the suffixed name.
 - **Codex leftovers.** Threads from closed Codex windows stay registered under the shared app-server daemon, which keeps running. They are no longer addressable (before, a send to `folder@codex` could reach a closed window's thread), and after 30 idle minutes they are retired, which frees the name for the live thread.

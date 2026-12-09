@@ -6,6 +6,7 @@ import path from 'node:path';
 
 process.env.CROSSTALK_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'crosstalk-test-'));
 process.env.CROSSTALK_DOORBELL = '0'; // never type into a real console from tests
+process.env.CROSSTALK_CODEX_LOADED = '0'; // never query a real Codex daemon from tests
 const store = await import('../src/store.js');
 const registry = await import('../src/registry.js');
 const { render } = await import('../src/deliver.js');

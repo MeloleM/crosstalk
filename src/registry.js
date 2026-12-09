@@ -177,8 +177,19 @@ export function register(fields) {
     const now = Date.now();
     const merged = { ...prev, ...fields, id, updatedAt: now };
     if (!prev.startedAt) merged.startedAt = fields.startedAt || now;
-    if (!merged.name || (!fields.name && !prev.customName)) {
-      const base = `${slug(folderName(merged.cwd || os.homedir()))}@${shortHarness(merged.harness)}`;
+    if (fields.receiver) merged.receiver = { ...(prev.receiver || {}), ...fields.receiver, stale: false };
+    const write = () => {
+      writeJsonAtomic(agentFile(id), merged);
+      if (!prev.id) log('registered', id, merged.name, merged.harness, `pid=${merged.pid}`);
+      return merged;
+    };
+    if (merged.name && (fields.name || prev.customName)) return write(); // given or chosen by the session
+    const base = `${slug(folderName(merged.cwd || os.homedir()))}@${shortHarness(merged.harness)}`;
+    if (prev.name === base) return write();
+    // Picking a name (a new entry, a moved folder) or taking back the plain one
+    // happens one process at a time, so two sessions can't both take a name
+    // that was free when each looked.
+    return withLock(NAMES_LOCK, () => {
       if (prev.name && prev.name.startsWith(`${base}-`)) {
         // An automatic "-xxxx" suffix, given because another session held the
         // plain name when this one registered (often a session that was about
@@ -188,14 +199,13 @@ export function register(fields) {
           merged.name = base;
           merged.aliases = [...new Set([...(prev.aliases || []), prev.name])].slice(-5);
         } else merged.name = prev.name;
-      } else merged.name = prev.name === base ? base : uniqueName(base, id);
-    }
-    if (fields.receiver) merged.receiver = { ...(prev.receiver || {}), ...fields.receiver, stale: false };
-    writeJsonAtomic(agentFile(id), merged);
-    if (!prev.id) log('registered', id, merged.name, merged.harness, `pid=${merged.pid}`);
-    return merged;
+      } else merged.name = uniqueName(base, id);
+      return write();
+    });
   });
 }
+
+const NAMES_LOCK = path.join(AGENTS_DIR, '.names');
 
 export function rename(id, name) {
   const a = getAgent(id);
@@ -224,6 +234,7 @@ export function resolve(target, { excludeId, agents: among } = {}) {
   // A name the session answered to before it took back its plain name.
   const aliased = agents.filter((a) => (a.aliases || []).includes(t));
   if (aliased.length === 1) return { agent: aliased[0] };
+  if (aliased.length > 1) return { error: `"${t}" was a name of several sessions: ${aliased.map((a) => `${a.name} [${a.id}]`).join(', ')}` };
   const lower = t.toLowerCase();
   const fuzzy = agents.filter((a) => a.name.toLowerCase().startsWith(lower) || String(a.sessionId).startsWith(t));
   if (fuzzy.length === 1) return { agent: fuzzy[0] };

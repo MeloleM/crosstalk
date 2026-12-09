@@ -4,7 +4,7 @@
 // Installed as ~/.config/opencode/plugins/crosstalk.js, which re-exports this.
 import { register, liveAgents, forget, makeId, getAgent, adoptProvisional } from './registry.js';
 import { fireWatchers } from './threads.js';
-import { claim, requeue, enqueue, watchInboxes, log, markDelivered } from './store.js';
+import { claim, requeueBatch, watchInboxes, log, markDelivered } from './store.js';
 import { render } from './deliver.js';
 import { VERSION } from './version.js';
 
@@ -72,15 +72,13 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     busy = true;
     try {
       for (const a of liveAgents().filter((x) => x.harness === 'opencode' && x.pid === pid)) {
-        // Before the first session exists, submit one wake message at a time:
-        // that first submission creates the session, and the rest then go
-        // through session.promptAsync once it is adopted (no racing TUI
-        // submissions).
+        // Only wake mail starts a turn in an idle session. Whatever else is
+        // waiting (more wake mail, quiet mail) goes into that same prompt, so a
+        // batch costs one turn: one TUI submission before the first session
+        // exists (it creates the session), one promptAsync after.
         const busyNow = (known.get(a.sessionId) || {}).status === 'busy';
-        const msgs = claim(a.id, { limit: a.provisional ? 1 : 50, includeQuiet: busyNow });
+        const msgs = claim(a.id, { includeQuiet: busyNow });
         if (!msgs.length) continue;
-        // Waking an idle session (the TUI submission that creates the first
-        // session included): waiting quiet mail rides along in the same prompt.
         if (!busyNow) msgs.push(...claim(a.id, { includeQuiet: true }));
         try {
           const via = await deliver(a, msgs);
@@ -88,8 +86,7 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
           log('delivered', msgs.map((m) => m.id).join(','), '->', a.name, 'via', via);
         } catch (e) {
           log('opencode delivery failed', msgs.map((m) => m.id).join(','), e.message);
-          requeue(a.id, msgs[0], e);
-          for (const rest of msgs.slice(1)) enqueue(a.id, rest); // never drop the rest of a batch
+          requeueBatch(a.id, msgs[0], msgs.slice(1), e); // never drop the rest, never retry it in a tight loop
         }
       }
     } finally { busy = false; }

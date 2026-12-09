@@ -174,6 +174,17 @@ export function requeue(agentId, msg, error) {
   return true;
 }
 
+/**
+ * A delivery of several claimed messages failed at `failed`: back that one off,
+ * and put the rest back to wait as long (without counting an attempt against
+ * them), so a receiver that is down is not retried in a tight loop.
+ */
+export function requeueBatch(agentId, failed, rest, error) {
+  requeue(agentId, failed, error);
+  const notBefore = Date.now() + Math.min(60000, 1000 * 2 ** ((failed.attempts || 0) + 1));
+  for (const m of rest) enqueue(agentId, { ...m, notBefore: Math.max(notBefore, Number(m.notBefore) || 0) });
+}
+
 // ---------------------------------------------------------------- receipts
 // receipts/<msgId>/<agentId>.json: what actually happened to one message for
 // one recipient (queued -> leased -> delivered | retry | dead). Senders read

@@ -2,7 +2,7 @@
 // the MCP server and the CLI.
 import fs from 'node:fs';
 import path from 'node:path';
-import { enqueue, claim, requeue, pending, newId, log, receipt, markDelivered, readSecret, deleteSecret } from './store.js';
+import { enqueue, claim, requeueBatch, pending, newId, log, receipt, markDelivered, readSecret, deleteSecret } from './store.js';
 import { liveAgents, resolve, register, getAgent, moveAgentState, makeId, forget } from './registry.js';
 import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
@@ -59,8 +59,7 @@ async function deliverAll(target, deliverOne, via, claimOpts = {}) {
       markDelivered(target.id, msgs[i], how);
       log('delivered', msgs[i].id, '->', target.name, `via ${how}`);
     } catch (e) {
-      requeue(target.id, msgs[i], e);
-      for (const rest of msgs.slice(i + 1)) enqueue(target.id, rest);
+      requeueBatch(target.id, msgs[i], msgs.slice(i + 1), e);
       return e;
     }
   }
@@ -101,16 +100,20 @@ function ago(ts) {
   return `${Math.round(s / 3600)}h ago`;
 }
 
-const STALE_THREAD_MS = 30 * 60e3;
+const JUST_ACTIVE_MS = 60e3; // younger than the host's answer may be (it is cached)
+const RETIRE_AFTER_MS = 10 * 60e3;
 
 /**
  * The live sessions that can be addressed. Harnesses whose sessions register
  * under a shared background host (Codex's app-server daemon) keep closed
- * windows' threads looking alive. At most one thread per open window can be
- * live, so only the most recently active ones count. A leftover thread idle
- * for 30+ minutes is retired for good (which frees its name), but only when the
- * process scan saw the host it is registered under, so a failed scan never
- * retires anything.
+ * windows' threads looking alive, because the host outlives the windows.
+ * - If the adapter can ask the host which sessions are live (liveSessions(),
+ *   Codex: thread/loaded/list), a thread it doesn't list is a leftover: not
+ *   addressable, and retired for good (freeing its name) after 10 idle
+ *   minutes. A thread active in the last minute always counts as live.
+ * - If it can't, fall back to pairing threads with open windows (the most
+ *   recently active N for N windows). That is a guess, so it only hides, never
+ *   retires, and hides nothing whose host the process scan did not see.
  */
 export function addressableAgents() {
   const all = liveAgents();
@@ -119,16 +122,24 @@ export function addressableAgents() {
   for (const ad of ADAPTERS.filter((x) => x.sharedHost)) {
     const threads = all.filter((a) => a.harness === ad.id && !a.provisional);
     if (!threads.length) continue;
+    const idle = (a) => Date.now() - (a.lastActiveAt || a.updatedAt || 0);
+    const live = ad.liveSessions ? ad.liveSessions() : null;
+    if (live) {
+      for (const a of threads) {
+        if (live.has(a.sessionId) || idle(a) < JUST_ACTIVE_MS) continue;
+        leftover.add(a.id);
+        if (idle(a) > RETIRE_AFTER_MS) {
+          log('retired leftover thread', a.id, a.name, `idle ${Math.round(idle(a) / 60e3)}m, not loaded by its host`);
+          forget(a.id);
+        }
+      }
+      continue;
+    }
     procs = procs || harnessProcesses();
     const windows = procs.filter((p) => p.harness === ad.id && p.role === 'tui').length;
-    const ranked = threads.sort((a, b) => (b.lastActiveAt || b.updatedAt || 0) - (a.lastActiveAt || a.updatedAt || 0));
+    const ranked = threads.sort((a, b) => idle(a) - idle(b));
     for (const a of ranked.slice(windows)) {
-      leftover.add(a.id);
-      const idleFor = Date.now() - (a.lastActiveAt || a.updatedAt || 0);
-      if (idleFor > STALE_THREAD_MS && procs.some((p) => p.pid === a.pid)) {
-        log('retired leftover thread', a.id, a.name, `idle ${Math.round(idleFor / 60e3)}m`);
-        forget(a.id);
-      }
+      if (procs.some((p) => p.pid === a.pid && p.harness === ad.id)) leftover.add(a.id);
     }
   }
   return all.filter((a) => !leftover.has(a.id));

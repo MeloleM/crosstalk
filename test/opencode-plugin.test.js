@@ -9,6 +9,7 @@ import path from 'node:path';
 
 process.env.CROSSTALK_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'crosstalk-ocplugin-'));
 process.env.CROSSTALK_DOORBELL = '0';
+process.env.CROSSTALK_CODEX_LOADED = '0'; // never query a real Codex daemon from tests
 const store = await import('../src/store.js');
 const registry = await import('../src/registry.js');
 const { CrosstalkPlugin } = await import('../src/opencode-plugin.js');
@@ -17,6 +18,7 @@ after(() => CrosstalkPlugin.stopAll());
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-project-'));
 const calls = [];
+let failPrompts = false;
 const client = {
   tui: {
     appendPrompt: async ({ body }) => { calls.push({ kind: 'append', text: body.text }); return {}; },
@@ -24,7 +26,11 @@ const client = {
   },
   session: {
     get: async ({ path: p }) => ({ data: { id: p.id, directory: dir, title: 'test' } }),
-    promptAsync: async ({ path: p, body }) => { calls.push({ kind: 'prompt', id: p.id, texts: body.parts.map((x) => x.text) }); return {}; },
+    promptAsync: async ({ path: p, body }) => {
+      if (failPrompts) return { error: { name: 'ServerDown' } };
+      calls.push({ kind: 'prompt', id: p.id, texts: body.parts.map((x) => x.text) });
+      return {};
+    },
   },
 };
 
@@ -48,11 +54,13 @@ test('before the first session: quiet waits, then rides along in the TUI prompt'
   assert.equal(calls.length, 0, 'quiet mail alone must not start a turn');
 
   store.enqueue(provId, msg('WAKE-ONE'));
+  store.enqueue(provId, msg('WAKE-ONE-B'));
   assert.ok(await waitFor(() => calls.some((c) => c.kind === 'submit')), 'wake message submitted');
   const appends = calls.filter((c) => c.kind === 'append');
   assert.equal(appends.length, 1, 'one TUI submission');
   assert.match(appends[0].text, /WAKE-ONE/);
   assert.match(appends[0].text, /QUIET-ONE/, 'quiet mail rode along');
+  assert.match(appends[0].text, /WAKE-ONE-B/, 'a second wake message shares the submission (no second TUI submit)');
   assert.ok(appends[0].text.indexOf('WAKE-ONE') < appends[0].text.indexOf('QUIET-ONE'), 'wake message first');
   assert.deepEqual(store.pending(provId), [], 'nothing left behind');
 });
@@ -88,4 +96,21 @@ test('busy session: quiet mail goes in between steps', async () => {
   const prompts = calls.filter((c) => c.kind === 'prompt');
   assert.equal(prompts.length, 1);
   assert.match(prompts[0].texts[0], /QUIET-THREE/);
+});
+
+test('a failed batch backs off as a whole instead of retrying the rest at once', async () => {
+  await hooks.event({ event: { type: 'session.status', properties: { sessionID: 'ses_test1', status: { type: 'idle' } } } });
+  const id = registry.makeId('opencode', 'ses_test1');
+  failPrompts = true;
+  const before = Date.now();
+  store.enqueue(id, msg('FAIL-A'));
+  store.enqueue(id, msg('FAIL-B'));
+  const queued = () => { try { return store.pending(id).map((n) => JSON.parse(fs.readFileSync(path.join(store.inboxDir(id), n), 'utf8'))); } catch { return []; } };
+  assert.ok(await waitFor(() => queued().length === 2 && queued().every((m) => m.notBefore)), 'both back in the inbox');
+  const [a, b] = queued();
+  assert.equal(a.text, 'FAIL-A');
+  assert.equal(a.attempts, 1, 'the attempt counts against the first');
+  assert.ok(!b.attempts, 'not against the rest');
+  for (const m of [a, b]) assert.ok(m.notBefore >= before + 1500, 'both wait out the backoff');
+  failPrompts = false;
 });

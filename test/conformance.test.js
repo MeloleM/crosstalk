@@ -7,6 +7,7 @@ import path from 'node:path';
 // Set isolated state dir and disable keystroke doorbell BEFORE dynamic imports.
 process.env.CROSSTALK_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'crosstalk-conformance-'));
 process.env.CROSSTALK_DOORBELL = '0';
+process.env.CROSSTALK_CODEX_LOADED = '0'; // never query a real Codex daemon from tests
 
 const { ADAPTERS, registerAdapter } = await import('../src/adapters/index.js');
 const { default: templateAdapter } = await import('../src/adapters/_template.js');

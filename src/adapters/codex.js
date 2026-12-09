@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { NODE, cli, PATHS, say, editJson, hookCmd, backup, run, q } from '../config-edit.js';
 import { DOORBELL, lastModelIn } from './common.js';
 
@@ -52,6 +53,33 @@ export function sendToCodex(threadId, text) {
   });
 }
 
+const LOADED_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'codex-loaded.js');
+let loadedCache = { at: 0, ids: null };
+
+/**
+ * Thread ids the daemon has loaded (open in a window, or running) as a Set, or
+ * null when it can't be asked (no codex CLI, no daemon, a timeout). Cached for
+ * a few seconds; CROSSTALK_CODEX_LOADED=0 turns the query off (tests).
+ */
+export function loadedThreads({ maxAgeMs = 5000 } = {}) {
+  if (process.env.CROSSTALK_CODEX_LOADED === '0') return null;
+  if (Date.now() - loadedCache.at < maxAgeMs) return loadedCache.ids;
+  let ids = null;
+  const r = spawnSync(process.execPath, [LOADED_SCRIPT], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+  try {
+    const j = JSON.parse(r.stdout || '');
+    if (j.ok && Array.isArray(j.threads)) ids = new Set(j.threads);
+  } catch {}
+  loadedCache = { at: Date.now(), ids };
+  return ids;
+}
+
+// Codex subcommands that run without a session window of their own (the TUI is
+// `codex` with no subcommand, or `resume` / `fork` / a prompt argument).
+const NOT_A_WINDOW = /^(app-server|exec|e|queue|mcp|mcp-server|login|logout|review|doctor|debug|features|completion|update|archive|unarchive|delete|migrate-\S+|sandbox|exec-server|remote-control|plugin|app|help)\b/;
+/** The arguments after the codex executable (or codex.js) in a command line. */
+const codexArgs = (cmd) => (String(cmd || '').match(/codex(?:\.exe|\.js)?"?\s+(.*)$/i) || [])[1] || '';
+
 export default {
   id: 'codex',
   label: 'Codex',
@@ -60,10 +88,12 @@ export default {
   capabilities: { wake: 'any-process', quiet: 'turn-boundary' },
   quietHow: 'quiet: added to its next prompt (UserPromptSubmit hook)',
 
-  /** The shared app-server daemon hosts threads but is not a session window. */
-  isDaemon: (proc) => /\bapp-server\b/.test(proc.cmd || ''),
-  /** Threads register under the daemon's pid, which outlives the windows: pair threads with open windows. */
+  /** Not a session window: the shared app-server daemon, and one-shot subcommands (queue, exec, mcp, ...). */
+  isDaemon: (proc) => NOT_A_WINDOW.test(codexArgs(proc.cmd).trim()),
+  /** Threads register under the daemon's pid, which outlives the windows. */
   sharedHost: true,
+  /** Which threads are live, straight from the daemon (thread/loaded/list); null if it can't say. */
+  liveSessions: () => loadedThreads(),
   unmanagedNote: 'a Codex window that has not had a turn yet; send_message to pid:N rings its doorbell (types "crosstalk: read mail [token]"), then its hooks deliver',
   /** A message to a fresh window's pid registers this provisional identity, reached by doorbell. */
   windowProvisional: (proc) => ({ sessionId: `tui${proc.pid}`, pid: proc.pid, provisional: true, status: 'idle', name: `codex-window-${proc.pid}` }),
