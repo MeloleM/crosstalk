@@ -24,7 +24,7 @@ const INSTRUCTIONS = `crosstalk connects you with AI coding-agent sessions runni
 const TOOLS = [
   {
     name: 'list_agents',
-    description: 'List AI coding-agent sessions on this machine that you can message, across harnesses (Claude Code, Antigravity/Gemini, OpenCode, Codex): each one\'s address, harness, working directory, busy/idle status, note and how delivery works.',
+    description: 'List AI coding-agent sessions on this machine that you can message, across harnesses (Claude Code, Antigravity/Gemini, OpenCode, Codex): each one\'s address, harness and the model it runs (as its harness records it; use this to judge which peer suits a task), working directory, busy/idle status, note and how delivery works.',
     inputSchema: { type: 'object', properties: {
       include_unmanaged: { type: 'boolean', description: 'Also show running sessions that crosstalk is not loaded in.' },
     } },
