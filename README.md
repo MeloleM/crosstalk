@@ -7,7 +7,7 @@ Your Claude Code, Antigravity (Gemini), OpenCode and Codex sessions can find eac
 
 **▶ The 42-second promo, with sound:**
 
-https://github.com/user-attachments/assets/cb4ced2b-eb05-49fd-b3b2-84411a2783df
+https://github.com/user-attachments/assets/40050d70-8dca-463a-bdbc-bcb2b5fdb5ea
 
 <sub>4K master and downloads: <a href="https://github.com/MeloleM/crosstalk/releases/tag/v0.7.4">release v0.7.4</a>.</sub>
 
