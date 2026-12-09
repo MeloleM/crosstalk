@@ -60,6 +60,11 @@ export function moveAgentState(fromId, toId) {
   } catch {}
 }
 
+/** Last folder of a path written with either separator (a Windows cwd seen from WSL/POSIX, or vice versa). */
+function folderName(p) {
+  return String(p).split(/[\\/]+/).filter(Boolean).pop() || String(p);
+}
+
 function slug(s) {
   return String(s || 'session').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'session';
 }
@@ -178,7 +183,7 @@ export function register(fields) {
     const merged = { ...prev, ...fields, id, updatedAt: now };
     if (!prev.startedAt) merged.startedAt = fields.startedAt || now;
     if (!merged.name || (!fields.name && !prev.customName)) {
-      const base = `${slug(path.basename(merged.cwd || os.homedir()))}@${shortHarness(merged.harness)}`;
+      const base = `${slug(folderName(merged.cwd || os.homedir()))}@${shortHarness(merged.harness)}`;
       merged.name = prev.name && prev.name.startsWith(base) ? prev.name : uniqueName(base, id);
     }
     if (fields.receiver) merged.receiver = { ...(prev.receiver || {}), ...fields.receiver, stale: false };
