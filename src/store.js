@@ -102,13 +102,17 @@ export function inboxDir(agentId) {
  * deliverable (now, or msg.notBefore for a retry), so a sorted directory listing
  * is the delivery order and backed-off retries simply wait their turn.
  */
+let enqueueSeq = 0;
 export function enqueue(agentId, msg) {
   const dir = inboxDir(agentId);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const at = Math.max(Date.now(), Number(msg.notBefore) || 0);
   // Quiet messages are marked in the file name so receivers can leave them for
   // the session's next natural turn without opening every file.
-  const file = path.join(dir, `${at}-${safeId(msg.id)}${msg.priority === 'quiet' ? '.quiet' : ''}.json`);
+  // <deliverable-at ms>-<per-process sequence>-<id>: the sequence keeps FIFO order
+  // for messages queued within the same millisecond (fast machines do that).
+  const seq = String(enqueueSeq = (enqueueSeq + 1) % 1e6).padStart(6, '0');
+  const file = path.join(dir, `${at}-${seq}-${safeId(msg.id)}${msg.priority === 'quiet' ? '.quiet' : ''}.json`);
   writeJsonAtomic(file, msg);
   writeReceipt(msg.id, agentId, { state: msg.attempts ? 'retry' : 'queued', attempt: msg.attempts || 0, error: msg.lastError || null });
   return file;

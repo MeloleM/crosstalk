@@ -45,12 +45,13 @@ test('dead host processes drop out of the registry', () => {
 
 test('claim hands each message to exactly one receiver', () => {
   const id = registry.makeId('antigravity', '407df43a-030d-4f32');
-  for (let i = 0; i < 5; i++) store.enqueue(id, { id: store.newId(), ts: Date.now(), from: { id: 'x', name: 'x', harness: 'claude' }, text: `m${i}` });
-  const first = store.claim(id);
+  // 50 in a tight loop: many land in the same millisecond, order must still hold (FIFO)
+  for (let i = 0; i < 50; i++) store.enqueue(id, { id: store.newId(), ts: Date.now(), from: { id: 'x', name: 'x', harness: 'claude' }, text: `m${i}` });
+  const first = store.claim(id, { limit: 100 });
   const second = store.claim(id);
-  assert.equal(first.length, 5);
+  assert.equal(first.length, 50);
   assert.equal(second.length, 0);
-  assert.deepEqual(first.map((m) => m.text), ['m0', 'm1', 'm2', 'm3', 'm4']);
+  assert.deepEqual(first.map((m) => m.text), Array.from({ length: 50 }, (_, i) => `m${i}`));
 });
 
 test('requeue retries (with backoff) then dead-letters', () => {

@@ -45,7 +45,7 @@ export function moveAgentState(fromId, toId) {
       try {
         fs.renameSync(path.join(from, f), path.join(inboxDir(toId), f));
         // Leave a forwarding receipt so a sender waiting on the old id can follow it.
-        const msgId = f.replace(/^\d+-/, '').replace(/(\.quiet)?\.json$/, '');
+        const msgId = f.replace(/^\d+-(\d{6}-)?/, '').replace(/(\.quiet)?\.json$/, '');
         writeReceipt(msgId, fromId, { state: 'moved', movedTo: toId });
         writeReceipt(msgId, toId, { state: 'queued' });
       } catch {}
