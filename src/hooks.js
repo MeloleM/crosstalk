@@ -91,7 +91,7 @@ export async function agyHook() {
   const pid = hostPid('antigravity', id);
   const cwd = input.cwd || (input.workspacePaths || [])[0];
   register({ harness: 'antigravity', sessionId: conv, pid, cwd, status: ev === 'Stop' ? 'idle' : 'busy',
-    lastActiveAt: Date.now(), transcriptPath: input.transcriptPath });
+    lastActiveAt: Date.now(), transcriptPath: input.transcriptPath, model: input.modelName || undefined });
   adoptProvisional('antigravity', pid, id);
 
   if (ev === 'PreInvocation') {
@@ -144,7 +144,7 @@ export async function codexHook() {
   const pid = hostPid('codex', id);
   const isNew = !getAgent(id);
   register({ harness: 'codex', sessionId: thread, pid, cwd: input.cwd, status: ev === 'Stop' ? 'idle' : 'busy',
-    lastActiveAt: Date.now(), transcriptPath: input.transcript_path });
+    lastActiveAt: Date.now(), transcriptPath: input.transcript_path, model: input.model || undefined });
   adoptProvisional('codex', pid, id);
   // A Codex window whose doorbell we rang: the prompt carries its provisional
   // token ("crosstalk: read mail [abcdef0123]"), so hand its mail to this thread.

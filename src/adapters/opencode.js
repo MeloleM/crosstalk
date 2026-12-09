@@ -21,6 +21,16 @@ export default {
     return live ? { push: true, how: 'instant (OpenCode plugin)' } : { push: false, how: 'queued (plugin not running)' };
   },
 
+  /** Recorded by the plugin from each assistant message; else OpenCode's most recently used model. */
+  model(a) {
+    if (a.model) return a.model;
+    try {
+      const st = JSON.parse(fs.readFileSync(path.join(PATHS.home, '.local', 'state', 'opencode', 'model.json'), 'utf8'));
+      const r = st.recent && st.recent[0];
+      return r ? `${r.providerID}/${r.modelID} (last used)` : null;
+    } catch { return null; }
+  },
+
   present: () => fs.existsSync(PATHS.opencodeConfig),
   install(dry) {
     const dir = PATHS.opencodeConfig;

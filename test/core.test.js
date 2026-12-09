@@ -316,3 +316,20 @@ test('versions compare numerically and stale receivers are flagged', async () =>
   assert.match(rows.find((r) => r.cwd === '/w/old').outdated, /restart that session/);
   assert.equal(rows.find((r) => r.cwd === '/w/new').outdated, null);
 });
+
+test('sessions report the model their harness recorded', async () => {
+  const { lastModelIn } = await import('../src/adapters/common.js');
+  const { modelOf } = await import('../src/core.js');
+  const t = path.join(process.env.CROSSTALK_HOME, 'transcript.jsonl');
+  fs.writeFileSync(t, '{"type":"assistant","message":{"model":"older-model"}}\n{"type":"assistant","message":{"model":"gemini-4-neon-medium"}}\n');
+  assert.equal(lastModelIn(t), 'gemini-4-neon-medium', 'the latest turn wins');
+  assert.equal(lastModelIn(path.join(process.env.CROSSTALK_HOME, 'missing.jsonl')), null);
+  const agy = registry.register({ harness: 'antigravity', sessionId: 'feed0001-model-test', pid: alive, cwd: '/w/m', transcriptPath: t });
+  assert.equal(modelOf(agy), 'gemini-4-neon-medium');
+  const cx = registry.register({ harness: 'codex', sessionId: '01a2feed-model-test', pid: alive, cwd: '/w/m', model: 'gpt-6-luna (medium)' });
+  assert.equal(modelOf(cx), 'gpt-6-luna (medium)');
+  // (Codex rows are hidden when no Codex window is open, as on CI, so check the listing with OpenCode.)
+  registry.register({ harness: 'opencode', sessionId: 'ses_modeltest1', pid: alive, cwd: '/w/m2', model: 'openrouter/deepseek/deepseek-v4.1-flash' });
+  const { listAgents, formatList } = await import('../src/core.js');
+  assert.match(formatList(listAgents()), /OpenCode \(openrouter\/deepseek\/deepseek-v4\.1-flash\)/);
+});

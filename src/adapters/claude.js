@@ -8,6 +8,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { isAlive } from '../pid.js';
 import { NODE, cli, PATHS, say, run, q } from '../config-edit.js';
+import { lastModelIn } from './common.js';
 
 /**
  * Post one message to a Claude Code session's inbox socket. The caller must be
@@ -44,6 +45,9 @@ export default {
     return { push: false, how: 'queued until crosstalk loads in that session' };
   },
 
+  /** The model this session last answered with, from its transcript. */
+  model: (a) => claudeModel(a.sessionId),
+
   /** Claude Code records busy/idle in its own session file. */
   status: (a) => claudeSessionById(a.sessionId)?.status || a.status,
 
@@ -51,7 +55,7 @@ export default {
   discover(registered) {
     const known = new Set(registered.filter((a) => a.harness === 'claude').map((a) => a.sessionId));
     return claudeSessions().filter((s) => !known.has(s.sessionId)).map((s) => ({
-      name: s.name || s.sessionId.slice(0, 8), pid: s.pid, cwd: s.cwd, status: s.status,
+      name: s.name || s.sessionId.slice(0, 8), pid: s.pid, cwd: s.cwd, status: s.status, model: claudeModel(s.sessionId),
       note: 'crosstalk not loaded; Claude sessions can still reach it with their built-in SendMessage',
     }));
   },
@@ -90,4 +94,23 @@ export function claudeSessions() {
 
 export function claudeSessionById(sessionId) {
   return claudeSessions().find((s) => s.sessionId === sessionId) || null;
+}
+
+const transcriptPaths = new Map(); // sessionId -> transcript file
+function claudeTranscript(sessionId) {
+  if (transcriptPaths.has(sessionId)) return transcriptPaths.get(sessionId);
+  const root = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+  let found = null;
+  try {
+    for (const d of fs.readdirSync(root)) {
+      const f = path.join(root, d, `${sessionId}.jsonl`);
+      if (fs.existsSync(f)) { found = f; break; }
+    }
+  } catch {}
+  if (found) transcriptPaths.set(sessionId, found);
+  return found;
+}
+
+export function claudeModel(sessionId) {
+  return lastModelIn(claudeTranscript(sessionId));
 }

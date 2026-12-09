@@ -4,7 +4,7 @@ import readline from 'node:readline';
 import { register, forget, rename, makeId, getAgent, liveAgents, adoptProvisional } from './registry.js';
 import { findHarnessAncestor, commandLineOf, isAlive } from './proc.js';
 import { detectSelf, claudeSessionById } from './identity.js';
-import { listAgents, formatList, sendMessage, readMessages, reachability, watchAgent, channelAction, pushPending } from './core.js';
+import { listAgents, formatList, sendMessage, readMessages, reachability, watchAgent, channelAction, pushPending, modelOf } from './core.js';
 import { claim, requeue, watchInboxes, log, markDelivered } from './store.js';
 import { render } from './deliver.js';
 import { postToClaude } from './adapters/claude.js';
@@ -82,17 +82,21 @@ let self = null; // registry entry for the session this server serves
 
 /** Codex sends the calling thread in every tool call's _meta. */
 function codexThreadFrom(meta) {
-  const t = meta && (meta['x-codex-turn-metadata']?.thread_id || meta.threadId);
-  return t ? { thread: t, cwd: Object.keys(meta['x-codex-turn-metadata']?.workspaces || {})[0] } : null;
+  const tm = meta && meta['x-codex-turn-metadata'];
+  const t = meta && (tm?.thread_id || meta.threadId);
+  if (!t) return null;
+  const model = tm?.model ? `${tm.model}${tm.reasoning_effort ? ` (${tm.reasoning_effort})` : ''}` : null;
+  return { thread: t, cwd: Object.keys(tm?.workspaces || {})[0], model };
 }
 
 function ensureSelf(meta) {
   const codex = codexThreadFrom(meta);
   if (codex) {
     const existing = getAgent(makeId('codex', codex.thread));
-    if (existing) { self = existing; return self; }
+    if (existing && (!codex.model || existing.model === codex.model)) { self = existing; return self; }
+    if (existing) { self = register({ harness: 'codex', sessionId: codex.thread, model: codex.model }); return self; }
     const d = detectSelf();
-    self = register({ harness: 'codex', sessionId: codex.thread, pid: d.pid, cwd: codex.cwd || d.cwd, lastActiveAt: Date.now() });
+    self = register({ harness: 'codex', sessionId: codex.thread, pid: d.pid, cwd: codex.cwd || d.cwd, lastActiveAt: Date.now(), model: codex.model || undefined });
     return self;
   }
   const d = detectSelf();
@@ -238,7 +242,7 @@ async function callTool(name, args = {}, meta) {
     case 'whoami': {
       let cur = args.set_name ? (self = rename(me.id, args.set_name)) : me;
       if (typeof args.set_note === 'string') cur = self = register({ ...cur, note: args.set_note.trim().slice(0, 200) || null });
-      return `You are ${cur.name} [${cur.id}] (${cur.harness}${cur.provisional ? ', provisional identity' : ''}), cwd ${cur.cwd}.${cur.note ? `\nNote: ${cur.note}` : ''}\nIncoming delivery: ${reachability(cur).how}.`;
+      return `You are ${cur.name} [${cur.id}] (${cur.harness}${modelOf(cur) ? `, ${modelOf(cur)}` : ''}${cur.provisional ? ', provisional identity' : ''}), cwd ${cur.cwd}.${cur.note ? `\nNote: ${cur.note}` : ''}\nIncoming delivery: ${reachability(cur).how}.`;
     }
     default:
       throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32602 });

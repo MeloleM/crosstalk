@@ -74,6 +74,12 @@ export function reachability(a) {
 }
 
 /** Busy/idle, from the harness itself when its adapter can tell, else from hooks/plugin events. */
+/** The model a session is running, as its harness records it (null if unknown). */
+export function modelOf(a) {
+  const ad = adapterFor(a.harness);
+  try { return (ad && ad.model ? ad.model(a) : a.model) || null; } catch { return a.model || null; }
+}
+
 function statusOf(a) {
   const ad = adapterFor(a.harness);
   return (ad && ad.status ? ad.status(a) : a.status) || a.status;
@@ -117,6 +123,7 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
     harness: a.harness,
     cwd: a.cwd,
     status: statusOf(a) || 'unknown',
+    model: modelOf(a),
     started: a.startedAt,
     title: a.title,
     self: self && a.id === self.id,
@@ -154,13 +161,13 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
 
 export function formatList({ rows, unmanaged }, self) {
   const lines = [];
-  if (self) lines.push(`You are ${self.name} [${self.id}] (${harnessLabel(self.harness)}). Others address you by that name.`);
+  if (self) lines.push(`You are ${self.name} [${self.id}] (${harnessLabel(self.harness)}${modelOf(self) ? `, ${modelOf(self)}` : ''}). Others address you by that name.`);
   const peers = rows.filter((r) => !r.self);
   if (!peers.length) lines.push('\nNo other crosstalk sessions are running right now.');
   else {
     lines.push(`\nPeer sessions (${peers.length}):`);
     for (const r of peers) {
-      lines.push(`  ${r.name} [${r.id}]  ·  ${harnessLabel(r.harness)}  ·  ${r.status}  ·  started ${ago(r.started)}`);
+      lines.push(`  ${r.name} [${r.id}]  ·  ${harnessLabel(r.harness)}${r.model ? ` (${r.model})` : ''}  ·  ${r.status}  ·  started ${ago(r.started)}`);
       lines.push(`      cwd: ${r.cwd || '?'}${r.title ? `  ·  "${r.title}"` : ''}`);
       if (r.note) lines.push(`      note: ${r.note}`);
       if (r.outdated) lines.push(`      ⚠ ${r.outdated}`);
@@ -169,7 +176,7 @@ export function formatList({ rows, unmanaged }, self) {
   }
   if (unmanaged && unmanaged.length) {
     lines.push(`\nSessions without crosstalk (${unmanaged.length}):`);
-    for (const u of unmanaged) lines.push(`  ${u.name}  ·  ${harnessLabel(u.harness)}  ·  ${u.status}${u.cwd ? `  ·  ${u.cwd}` : ''}\n      ${u.note}`);
+    for (const u of unmanaged) lines.push(`  ${u.name}  ·  ${harnessLabel(u.harness)}${u.model ? ` (${u.model})` : ''}  ·  ${u.status}${u.cwd ? `  ·  ${u.cwd}` : ''}\n      ${u.note}`);
   }
   return lines.join('\n');
 }

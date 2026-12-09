@@ -1,6 +1,6 @@
 {
   "name": "crosstalk",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Find and message coding-agent sessions across harnesses on this machine.",
   "mcpServers": "./.mcp.json"
 }

@@ -31,6 +31,7 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     const entry = register({
       harness: 'opencode', sessionId: id, pid, cwd: info.directory || directory, title: info.title,
       status: info.status, lastActiveAt: Date.now(), receiver: { kind: 'opencode-plugin', pid }, runtimeVersion: VERSION,
+      ...(info.model ? { model: info.model } : {}),
     });
     adoptProvisional('opencode', pid, entry.id); // hand over anything queued before the first session
   }
@@ -105,6 +106,15 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
           case 'session.status':
             if (p.sessionID) await touch(p.sessionID, { status: p.status && p.status.type === 'idle' ? 'idle' : 'busy' });
             break;
+          case 'message.updated': {
+            // Assistant messages say which model answered: that's this session's model.
+            const m = p.info;
+            if (m && m.role === 'assistant' && m.modelID && m.sessionID) {
+              const model = m.providerID ? `${m.providerID}/${m.modelID}` : m.modelID;
+              if ((known.get(m.sessionID) || {}).model !== model) await touch(m.sessionID, { model });
+            }
+            break;
+          }
           case 'session.idle':
             if (p.sessionID) {
               await touch(p.sessionID, { status: 'idle' });

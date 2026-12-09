@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { NODE, cli, PATHS, say, editJson, hookCmd, backup, run, q } from '../config-edit.js';
-import { DOORBELL } from './common.js';
+import { DOORBELL, lastModelIn } from './common.js';
 
 const TOOLS = ['list_agents', 'send_message', 'watch_agent', 'channel', 'read_messages', 'whoami'];
 
@@ -69,6 +69,9 @@ export default {
   windowProvisional: (proc) => ({ sessionId: `tui${proc.pid}`, pid: proc.pid, provisional: true, status: 'idle', name: `codex-window-${proc.pid}` }),
 
   reachability: () => ({ push: true, how: 'instant (codex queue via the app-server daemon)' }),
+
+  /** Recorded from each tool call's _meta (model + reasoning effort), else the rollout file. */
+  model: (a) => a.model || lastModelIn(a.transcriptPath),
 
   // A thread can be queued into from any process; a window with no thread yet cannot.
   canDeliver: (a) => !a.provisional,

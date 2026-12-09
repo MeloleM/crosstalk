@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { NODE, cli, PATHS, say, editJson, hookCmd } from '../config-edit.js';
 import { writeJsonAtomic } from '../store.js';
-import { DOORBELL } from './common.js';
+import { DOORBELL, lastModelIn } from './common.js';
 
 // ------------------------------------------------------------ agentapi transport
 
@@ -78,6 +78,18 @@ export default {
     if (sidecarLive(a, ctx)) return { push: true, how: 'instant (Antigravity sidecar + agentapi)' };
     if (ctx.doorbellEnabled && a.status === 'idle') return { push: true, how: 'doorbell (types "crosstalk: read mail" into its window to start a turn), then hooks' };
     return { push: false, how: 'at its next turn (hooks); it attaches for instant delivery on that turn' };
+  },
+
+  /** Per conversation: its transcript records the model of every turn. */
+  model(a) {
+    const transcript = a.transcriptPath
+      || (a.sessionId && !a.provisional ? path.join(PATHS.geminiDir, 'antigravity-cli', 'brain', a.sessionId, '.system_generated', 'logs', 'transcript.jsonl') : null);
+    const m = lastModelIn(transcript) || (a.model && a.model !== 'auto' ? a.model : null);
+    if (m) return m;
+    try {
+      const d = JSON.parse(fs.readFileSync(path.join(PATHS.geminiDir, 'antigravity-cli', 'settings.json'), 'utf8')).model;
+      return d ? `${d} (default)` : null;
+    } catch { return null; }
   },
 
   // Sender-side wake: only once the session has attached its agentapi endpoint.
