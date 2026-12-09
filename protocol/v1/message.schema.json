@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "crosstalk/1/message",
+  "title": "crosstalk/1 message record",
+  "type": "object",
+  "required": ["id", "ts", "from", "text"],
+  "properties": {
+    "v": {
+      "const": 1,
+      "default": 1,
+      "description": "Protocol version (optional during v0->v1 migration; defaults to 1)."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^(msg|evt)-[a-z0-9]{6,12}-[a-f0-9]{6,32}$",
+      "description": "Sender-generated unique message id and dedupe key."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["message", "event"],
+      "default": "message"
+    },
+    "ts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Unix epoch milliseconds when the message was created."
+    },
+    "from": {
+      "type": "object",
+      "required": ["id", "name", "harness"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "harness": { "type": "string" }
+      }
+    },
+    "to": {
+      "type": ["string", "array"],
+      "items": { "type": "string" },
+      "description": "Recipient agent id, #channel name, or legacy recipient list."
+    },
+    "channel": {
+      "type": ["string", "null"],
+      "pattern": "^#[a-z0-9][a-z0-9._-]{0,39}$"
+    },
+    "thread": {
+      "type": "string",
+      "pattern": "^(msg|evt)-[a-z0-9]{6,12}-[a-f0-9]{6,32}$"
+    },
+    "hop": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "replyTo": {
+      "type": ["string", "null"],
+      "pattern": "^(msg|evt)-[a-z0-9]{6,12}-[a-f0-9]{6,32}$"
+    },
+    "expectsReply": {
+      "type": "string",
+      "enum": ["open", "once", "none"]
+    },
+    "priority": {
+      "type": "string",
+      "enum": ["wake", "quiet"],
+      "default": "wake"
+    },
+    "ttlMs": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 86400000
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 200000
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "size"],
+        "properties": {
+          "path": { "type": "string" },
+          "size": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": ["type", "agent"],
+      "properties": {
+        "type": { "type": "string" },
+        "agent": { "type": "string" }
+      },
+      "description": "Present when kind=event."
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "notBefore": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "lastError": {
+      "type": ["string", "null"]
+    },
+    "redelivery": {
+      "type": "boolean"
+    }
+  }
+}

@@ -2,8 +2,8 @@
 // the MCP server and the CLI.
 import fs from 'node:fs';
 import path from 'node:path';
-import { enqueue, claim, requeue, pending, wasClaimed, newId, log } from './store.js';
-import { liveAgents, resolve, register, getAgent, HARNESS_LABEL } from './registry.js';
+import { enqueue, claim, requeue, pending, newId, log, receipt, markDelivered, readSecret, deleteSecret } from './store.js';
+import { liveAgents, resolve, register, getAgent, moveAgentState, HARNESS_LABEL } from './registry.js';
 import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
 import { claudeSessions } from './identity.js';
@@ -11,6 +11,7 @@ import { harnessProcesses, isAlive, processName } from './proc.js';
 import { render, sendToCodex, sendToAntigravity, typeIntoConsole } from './deliver.js';
 
 const MAX_MESSAGE = 200_000;
+const MSG_ID = /^(msg|evt)-[a-z0-9]{6,12}-[a-f0-9]{6,32}$/;
 // The doorbell is typed into an agy window as if by the user, so it must be
 // harmless whatever that window is showing: no "y" or "n" (agy's approve/reject
 // keys on confirmation prompts), short, and self-explanatory.
@@ -41,11 +42,12 @@ function rateLimited(fromId, toId) {
  * delivery fails, that message is requeued (counting the attempt) and the ones
  * after it go back unchanged, so nothing claimed is ever dropped.
  */
-async function deliverAll(target, deliverOne, via) {
-  const msgs = claim(target.id);
+async function deliverAll(target, deliverOne, via, claimOpts) {
+  const msgs = claim(target.id, claimOpts);
   for (let i = 0; i < msgs.length; i++) {
     try {
       await deliverOne(msgs[i]);
+      markDelivered(target.id, msgs[i], via);
       log('delivered', msgs[i].id, '->', target.name, `via ${via}`);
     } catch (e) {
       requeue(target.id, msgs[i], e);
@@ -61,8 +63,9 @@ export function reachability(a) {
   const live = a.receiver && a.receiver.pid ? isAlive(a.receiver.pid) : false;
   switch (a.harness) {
     case 'claude':
-      return live ? { push: true, how: 'instant (Claude Code inbox socket)' }
-        : { push: false, how: 'queued until crosstalk loads in that session' };
+      if (live && a.receiver.kind === 'claude-pipe') return { push: true, how: 'instant (Claude Code inbox socket)' };
+      if (live) return { push: false, how: 'inbox only (that session has no messaging socket; it must call read_messages)' };
+      return { push: false, how: 'queued until crosstalk loads in that session' };
     case 'antigravity':
       if (live && a.receiver.kind === 'agy-agentapi') return { push: true, how: 'instant (Antigravity agentapi)' };
       if (live) return { push: true, how: 'instant (Antigravity sidecar + agentapi)' };
@@ -124,7 +127,7 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
       // skip helper processes whose parent is the same harness (workers, daemons)
       if (procs.some((q) => q.pid === p.ppid && q.harness === p.harness)) continue;
       unmanaged.push({ name: `pid:${p.pid}`, harness: p.harness, status: 'unknown', address: `pid:${p.pid}`,
-        note: 'crosstalk not loaded; reachable only by typing into its console (send_message with allow_keystrokes)' });
+        note: 'crosstalk not loaded; reachable only by typing into its console (send_message with allow_keystrokes, if your user set CROSSTALK_ALLOW_KEYSTROKES=1)' });
     }
   }
   return { rows, unmanaged };
@@ -167,6 +170,7 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
   if (String(text).length > MAX_MESSAGE) return { ok: false, error: `Message too long (${text.length} chars, max ${MAX_MESSAGE}). Attach it as a file instead.` };
   if (!['open', 'once', 'none'].includes(expectsReply)) return { ok: false, error: 'expects_reply must be "open", "once" or "none".' };
 
+  if (replyTo && !MSG_ID.test(String(replyTo))) return { ok: false, error: `reply_to must be a message id like "msg-…" (got "${String(replyTo).slice(0, 40)}").` };
   const id = newId('msg');
   const { thread, hop } = threadFor(id, replyTo);
   if (hop >= MAX_HOPS) {
@@ -185,7 +189,14 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
 
   const pidTarget = String(to).match(/^pid:(\d+)$/);
   if (pidTarget) {
+    // Typing into a console is a power the USER grants, not the agent: it must
+    // be switched on in the environment, and only ever aims at a coding-agent
+    // harness window (never an arbitrary shell).
+    if (process.env.CROSSTALK_ALLOW_KEYSTROKES !== '1') {
+      return { ok: false, error: `${to} has no crosstalk receiver. Typing into console windows is off; your user can enable it by setting CROSSTALK_ALLOW_KEYSTROKES=1.` };
+    }
     if (!allowKeystrokes) return { ok: false, error: `${to} has no crosstalk receiver. Re-send with allow_keystrokes=true to type the message into its console window (it appears as if your user typed it).` };
+    if (!harnessProcesses().some((p) => p.pid === Number(pidTarget[1]))) return { ok: false, error: `pid ${pidTarget[1]} is not a running coding-agent harness.` };
     await typeIntoConsole(Number(pidTarget[1]), render(msg));
     log('sent-keystrokes', from.name, to, msg.id);
     return { ok: true, delivered: true, how: 'typed into the console window', target: to, msgId: id, threadId: thread };
@@ -231,30 +242,46 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
 
 /** Queue one message for one target and push it through that harness's delivery path. */
 async function deliverTo(target, msg, waitSeconds) {
-  const file = enqueue(target.id, msg);
+  enqueue(target.id, msg);
   log('queued', msg.id, `${msg.from.name} -> ${target.name}`);
+  // A provisional identity can be adopted by the real session between resolve
+  // and enqueue; follow it so the message isn't stranded in the old inbox.
+  if (target.provisional && !getAgent(target.id)) {
+    const real = liveAgents().find((a) => !a.provisional && a.harness === target.harness && a.pid === target.pid);
+    if (real) { moveAgentState(target.id, real.id); target = real; }
+  }
+  const state = () => receipt(msg.id, target.id)?.state;
+  const waitFor = async (ms, done) => {
+    const until = Date.now() + ms;
+    while (Date.now() < until && !done(state())) await new Promise((res) => setTimeout(res, 250));
+    return state();
+  };
+  const delivered = (s) => s === 'delivered';
+  const taken = (s) => s === 'delivered' || s === 'leased' || s === 'dead';
 
   if (target.harness === 'codex') {
-    // If the thread is sitting in read_messages it claims the file within a
-    // poll; otherwise hand the message to Codex's own queue.
-    const until = Date.now() + 2500;
-    while (Date.now() < until && !wasClaimed(file)) await new Promise((res) => setTimeout(res, 250));
-    if (wasClaimed(file)) return { ok: true, delivered: true, how: 'picked up by the Codex thread (read_messages)', target: target.name };
-    const err = await deliverAll(target, (m) => sendToCodex(target.sessionId, render(m)), 'codex queue');
-    if (err) return { ok: false, error: `Codex rejected the message: ${err.message}`, target: target.name };
-    return { ok: true, delivered: true, how: 'queued into the Codex thread (codex queue)', target: target.name };
+    // A thread sitting in read_messages takes it within a poll; otherwise hand
+    // it to Codex's own queue (or let the resident pump do it).
+    if (delivered(await waitFor(2500, taken))) return { ok: true, delivered: true, how: 'picked up by the Codex thread (read_messages)', target: target.name };
+    const err = await deliverAll(target, (m) => sendToCodex(target.sessionId, render(m)), 'codex-queue');
+    if (err) return { ok: false, error: `Codex rejected the message: ${err.message} (will retry)`, target: target.name };
+    const s = await waitFor(1000, taken);
+    return delivered(s)
+      ? { ok: true, delivered: true, how: 'queued into the Codex thread (codex queue)', target: target.name }
+      : { ok: true, delivered: false, how: `in flight (${s || 'queued'})`, target: target.name };
   }
 
-  if (target.harness === 'antigravity' && target.receiver?.kind === 'agy-agentapi' && isAlive(target.receiver.pid)) {
+  const creds = target.harness === 'antigravity' ? agyCreds(target) : null;
+  if (creds) {
     // The agy session attached its local agentapi endpoint: deliver now.
     const err = await deliverAll(target,
-      (m) => sendToAntigravity(target.sessionId, render(m), `crosstalk: message from ${m.from.name}`, target.receiver), 'agentapi');
+      (m) => sendToAntigravity(target.sessionId, render(m), `crosstalk: message from ${m.from.name}`, creds), 'agentapi');
     if (err) {
       // Stale endpoint (agy restarted?): forget the credentials and let the
       // hooks deliver at the next turn, which also asks the agent to re-attach.
-      register({ harness: target.harness, sessionId: target.sessionId, attachAskedPid: null,
-        receiver: { kind: 'agy-hooks', pid: null, ls: null, csrf: null, exe: null } });
-      return { ok: true, delivered: false, how: `agentapi failed (${err.message}); will arrive at its next turn via hooks`, target: target.name };
+      deleteSecret(target.id);
+      register({ harness: target.harness, sessionId: target.sessionId, attachAskedPid: null, receiver: { kind: 'agy-hooks', pid: null } });
+      return { ok: true, delivered: false, how: `agentapi failed (${err.message}); it will arrive at its next turn via hooks`, target: target.name };
     }
     return { ok: true, delivered: true, how: 'instant (Antigravity agentapi)', target: target.name };
   }
@@ -264,14 +291,13 @@ async function deliverTo(target, msg, waitSeconds) {
     // starts. Ring its doorbell: type one fixed line into its window so a turn
     // starts; the PreInvocation hook then injects the real message (and asks
     // the agent to attach for instant delivery next time).
-    const settle = Date.now() + 1500; // a hook already running may claim it first
-    while (Date.now() < settle && !wasClaimed(file)) await new Promise((res) => setTimeout(res, 250));
+    let s = await waitFor(1500, taken); // a hook already running may take it first
     // Decide on fresh state (the snapshot may be stale, or the provisional
     // identity may have been adopted meanwhile), and record the ring BEFORE
     // typing so two concurrent senders can't both ring.
     const fresh = getAgent(target.id);
     let rang = false;
-    if (!wasClaimed(file) && fresh && canRingDoorbell(fresh) && !(fresh.doorbellAt && Date.now() - fresh.doorbellAt < 60000)) {
+    if (!taken(s) && fresh && canRingDoorbell(fresh) && !(fresh.doorbellAt && Date.now() - fresh.doorbellAt < 60000)) {
       register({ harness: fresh.harness, sessionId: fresh.sessionId, doorbellAt: Date.now() });
       rang = true;
       try {
@@ -279,21 +305,45 @@ async function deliverTo(target, msg, waitSeconds) {
         log('doorbell', fresh.name, `pid=${fresh.pid}`, msg.id);
       } catch (e) { log('doorbell failed', fresh.name, e.message); }
     }
-    if (!rang && !wasClaimed(file)) {
-      return { ok: true, delivered: false, how: 'queued; arrives at its next turn (hooks)', target: target.name };
-    }
-    const until = Date.now() + Math.max(5, Math.min(60, waitSeconds)) * 1000;
-    while (Date.now() < until && !wasClaimed(file)) await new Promise((res) => setTimeout(res, 250));
-    return wasClaimed(file)
+    if (!rang && !taken(s)) return { ok: true, delivered: false, how: 'queued; it arrives at its next turn (hooks)', target: target.name };
+    s = await waitFor(Math.max(5, Math.min(60, waitSeconds)) * 1000, delivered);
+    return delivered(s)
       ? { ok: true, delivered: true, how: 'doorbell rang its window; delivered by the PreInvocation hook', target: target.name }
       : { ok: true, delivered: false, how: 'doorbell rang its window; waiting for its turn to start', target: target.name };
   }
 
   const reach = reachability(target);
-  const deadline = Date.now() + Math.max(0, Math.min(60, waitSeconds)) * 1000;
-  while (reach.push && Date.now() < deadline && !wasClaimed(file)) await new Promise((res) => setTimeout(res, 250));
-  if (wasClaimed(file)) return { ok: true, delivered: true, how: reach.how, target: target.name };
-  return { ok: true, delivered: false, how: reach.how, target: target.name, queuedFor: pending(target.id).length };
+  const s = reach.push ? await waitFor(Math.max(0, Math.min(60, waitSeconds)) * 1000, delivered) : state();
+  if (delivered(s)) return { ok: true, delivered: true, how: reach.how, target: target.name };
+  return { ok: true, delivered: false, how: s === 'retry' ? `delivery failed once, retrying (${reach.how})` : reach.how, target: target.name, queuedFor: pending(target.id).length };
+}
+
+/**
+ * Push whatever is waiting for a Codex or attached-Antigravity session through
+ * its direct path. Used by the resident pump in that harness's MCP server.
+ */
+export async function pushPending(a, { minAgeMs = 0 } = {}) {
+  if (a.harness === 'codex') {
+    return deliverAll(a, (m) => sendToCodex(a.sessionId, render(m)), 'codex-queue', { minAgeMs });
+  }
+  if (a.harness === 'antigravity') {
+    const creds = agyCreds(a);
+    if (!creds) return null;
+    const err = await deliverAll(a, (m) => sendToAntigravity(a.sessionId, render(m), `crosstalk: message from ${m.from.name}`, creds), 'agentapi', { minAgeMs });
+    if (err) {
+      deleteSecret(a.id);
+      register({ harness: a.harness, sessionId: a.sessionId, attachAskedPid: null, receiver: { kind: 'agy-hooks', pid: null } });
+    }
+    return err;
+  }
+  return null;
+}
+
+/** agentapi credentials for an attached agy session (secrets/, or legacy receiver fields). */
+export function agyCreds(a) {
+  if (!a.receiver || a.receiver.kind !== 'agy-agentapi' || !isAlive(a.receiver.pid)) return null;
+  const s = readSecret(a.id) || (a.receiver.ls ? a.receiver : null);
+  return s && s.ls && s.csrf ? { ls: s.ls, csrf: s.csrf, exe: s.exe || null } : null;
 }
 
 /**
@@ -342,6 +392,7 @@ export async function readMessages(selfId, { waitSeconds = 0 } = {}) {
   const deadline = Date.now() + Math.max(0, Math.min(600, waitSeconds)) * 1000;
   for (;;) {
     const msgs = claim(selfId);
+    for (const m of msgs) markDelivered(selfId, m, 'read_messages');
     if (msgs.length || Date.now() >= deadline) return msgs;
     await new Promise((res) => setTimeout(res, 500));
   }

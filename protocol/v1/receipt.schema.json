@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "crosstalk/1/receipt",
+  "title": "crosstalk/1 delivery receipt",
+  "type": "object",
+  "required": ["v", "msg", "to", "state", "attempt", "at"],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "msg": {
+      "type": "string",
+      "pattern": "^(msg|evt)-[a-z0-9]{6,12}-[a-f0-9]{6,32}$",
+      "description": "Message id this receipt tracks."
+    },
+    "to": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,15}-[a-z0-9]{10}$",
+      "description": "Recipient agent id."
+    },
+    "state": {
+      "type": "string",
+      "enum": ["queued", "leased", "delivered", "retry", "dead", "expired"]
+    },
+    "via": {
+      "type": ["string", "null"],
+      "description": "Delivery transport identifier (e.g. claude-pipe, agentapi, codex-queue)."
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "at": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Unix epoch milliseconds of the last state transition."
+    },
+    "error": {
+      "type": ["string", "null"]
+    }
+  }
+}

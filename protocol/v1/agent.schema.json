@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "crosstalk/1/agent",
+  "title": "crosstalk/1 agent registry record",
+  "type": "object",
+  "required": ["id", "harness", "sessionId"],
+  "properties": {
+    "v": {
+      "const": 1,
+      "default": 1,
+      "description": "Protocol version (optional during v0->v1 migration; defaults to 1)."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,15}-[a-z0-9]{10}$",
+      "description": "Stable agent id: <short>-<10 lowercase base32/hex chars>."
+    },
+    "harness": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "sessionId": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "customName": {
+      "type": "boolean"
+    },
+    "provisional": {
+      "type": "boolean"
+    },
+    "note": {
+      "type": ["string", "null"],
+      "maxLength": 200
+    },
+    "aliases": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "cwd": {
+      "type": ["string", "null"]
+    },
+    "title": {
+      "type": ["string", "null"]
+    },
+    "pid": {
+      "type": ["integer", "null"],
+      "minimum": 1
+    },
+    "host": {
+      "type": "object",
+      "required": ["pid"],
+      "properties": {
+        "pid": { "type": "integer", "minimum": 1 },
+        "startedAt": { "type": ["integer", "null"], "minimum": 0 },
+        "shared": { "type": "boolean" }
+      }
+    },
+    "status": {
+      "type": ["string", "object"],
+      "required": ["value"],
+      "properties": {
+        "value": { "type": "string", "enum": ["idle", "busy", "unknown"] },
+        "at": { "type": "integer", "minimum": 0 },
+        "source": { "type": "string" }
+      }
+    },
+    "receiver": {
+      "type": ["object", "null"],
+      "properties": {
+        "kind": { "type": "string" },
+        "pid": { "type": ["integer", "null"], "minimum": 1 },
+        "heartbeatAt": { "type": "integer", "minimum": 0 },
+        "stale": { "type": "boolean" }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "wake": { "type": "string", "enum": ["resident", "any-process", "none"] },
+        "quiet": { "type": "string", "enum": ["turn-boundary", "hold", "none"] },
+        "midTurn": { "type": "boolean" }
+      }
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["exact", "provisional"]
+    },
+    "startedAt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "updatedAt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lastActiveAt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lastSeenAt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "doorbellAt": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "transcriptPath": {
+      "type": ["string", "null"]
+    }
+  }
+}

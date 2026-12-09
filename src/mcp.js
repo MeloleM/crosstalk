@@ -2,14 +2,14 @@
 // Every harness loads this same server; it works out which session it is in.
 import readline from 'node:readline';
 import { register, forget, rename, makeId, getAgent, liveAgents, adoptProvisional } from './registry.js';
-import { findHarnessAncestor, commandLineOf } from './proc.js';
+import { findHarnessAncestor, commandLineOf, isAlive } from './proc.js';
 import { detectSelf, claudeSessionById } from './identity.js';
-import { listAgents, formatList, sendMessage, readMessages, reachability, watchAgent, channelAction } from './core.js';
-import { claim, requeue, watchInboxes, log } from './store.js';
+import { listAgents, formatList, sendMessage, readMessages, reachability, watchAgent, channelAction, pushPending } from './core.js';
+import { claim, requeue, watchInboxes, log, markDelivered } from './store.js';
 import { postToClaude, render } from './deliver.js';
 import { hasWatchers, fireWatchers } from './threads.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const SUPPORTED = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
 
 const INSTRUCTIONS = `crosstalk connects you with AI coding-agent sessions running on this machine in other harnesses (Claude Code, Antigravity/Gemini, OpenCode, Codex) and in other folders.
@@ -119,7 +119,7 @@ function startClaudeReceiver() {
     busy = true;
     try {
       for (const m of claim(self.id)) {
-        try { await postToClaude(socket, token, render(m)); log('delivered', m.id, '->', self.name, 'via claude pipe'); } catch (e) {
+        try { await postToClaude(socket, token, render(m)); markDelivered(self.id, m, 'claude-socket'); log('delivered', m.id, '->', self.name, 'via claude pipe'); } catch (e) {
           log('claude delivery failed', m.id, e.message);
           requeue(self.id, m, e);
         }
@@ -153,6 +153,29 @@ function runEarlyRegistration() {
   earlyDone = true;
   clearTimeout(earlyTimer);
   try { registerAntigravityEarly(); } catch (e) { log('early register failed', e.message); }
+  try { startPump(); } catch (e) { log('pump start failed', e.message); }
+}
+
+// ---------------------------------------------------------------- resident pump
+// Codex and attached Antigravity sessions have no receiver process of their
+// own: senders push to them directly. Anything that arrives some other way
+// (watcher events, backed-off retries, messages from a crashed sender) would
+// sit until that session's next hook. This server lives as long as its host,
+// so it watches those inboxes and pushes leftovers through the same paths.
+function startPump() {
+  const host = findHarnessAncestor();
+  if (!host || !['codex', 'antigravity'].includes(host.harness)) return;
+  let busy = false;
+  watchInboxes(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      for (const a of liveAgents().filter((x) => x.harness === host.harness && x.pid === host.pid && !x.provisional)) {
+        await pushPending(a, { minAgeMs: 3000 });
+      }
+    } catch (e) { log('pump error', e.message); } finally { busy = false; }
+  }, { pollMs: 2000 });
+  log('pump started', host.harness, `host=${host.pid}`);
 }
 
 function registerAntigravityEarly() {
@@ -269,7 +292,13 @@ export function runMcpServer() {
     try { msg = JSON.parse(line); } catch { return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
     if (Array.isArray(msg)) msg.forEach(handle); else handle(msg);
   });
-  rl.on('close', () => { if (self && self.harness === 'claude') forget(self.id); process.exit(0); });
+  rl.on('close', () => {
+    // stdin closes when this server stops. Forget the session (firing exit
+    // watchers) only if the Claude session itself is gone, not when the MCP
+    // server is merely being restarted under a live session.
+    if (self && self.harness === 'claude' && !isAlive(self.pid)) forget(self.id);
+    process.exit(0);
+  });
   // Claude Code tells us exactly which session we serve, so register and start
   // receiving immediately. Other harnesses register through their hook/plugin.
   if (process.env.CLAUDE_CODE_SESSION_ID) {

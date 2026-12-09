@@ -47,8 +47,9 @@ export function detectSelf() {
   // Antigravity, OpenCode and Codex sessions are registered by their hook /
   // plugin, keyed by the harness process. Several sessions can share one host
   // process (subagents, or Codex threads on one daemon): take the busiest-recent.
+  // Only sessions of OUR host process: borrowing another process's session would
+  // let this server read someone else's inbox. No match means provisional.
   const mine = liveAgents().filter((a) => a.harness === host.harness && a.pid === host.pid);
-  const fallback = mine.length ? mine : liveAgents().filter((a) => a.harness === host.harness);
-  const entry = fallback.sort((a, b) => (b.lastActiveAt || b.updatedAt || 0) - (a.lastActiveAt || a.updatedAt || 0))[0];
+  const entry = mine.sort((a, b) => (b.lastActiveAt || b.updatedAt || 0) - (a.lastActiveAt || a.updatedAt || 0))[0];
   return { harness: host.harness, pid: host.pid, cwd: entry?.cwd || process.cwd(), sessionId: entry?.sessionId, entry };
 }

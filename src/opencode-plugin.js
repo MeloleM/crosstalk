@@ -4,7 +4,7 @@
 // Installed as ~/.config/opencode/plugins/crosstalk.js, which re-exports this.
 import { register, liveAgents, forget, makeId, getAgent, adoptProvisional } from './registry.js';
 import { fireWatchers } from './threads.js';
-import { claim, requeue, enqueue, watchInboxes, log } from './store.js';
+import { claim, requeue, enqueue, watchInboxes, log, markDelivered } from './store.js';
 import { render } from './deliver.js';
 
 export const CrosstalkPlugin = async ({ client, directory }) => {
@@ -72,7 +72,9 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
         const msgs = claim(a.id, a.provisional ? { limit: 1 } : undefined);
         for (let i = 0; i < msgs.length; i++) {
           try {
-            log('delivered', msgs[i].id, '->', a.name, 'via', await deliver(a, msgs[i]));
+            const via = await deliver(a, msgs[i]);
+            markDelivered(a.id, msgs[i], via);
+            log('delivered', msgs[i].id, '->', a.name, 'via', via);
           } catch (e) {
             log('opencode delivery failed', msgs[i].id, e.message);
             requeue(a.id, msgs[i], e);

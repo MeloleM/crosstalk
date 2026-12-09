@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { register, getAgent, forget, makeId, adoptProvisional } from './registry.js';
 import { fireWatchers } from './threads.js';
-import { claim, log } from './store.js';
+import { claim, log, markDelivered, writeSecret } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
 import { render } from './deliver.js';
 
@@ -71,7 +71,9 @@ export async function agyAttach() {
   const prev = getAgent(id);
   const pid = prev && isAlive(prev.pid) ? prev.pid : (findHarnessAncestor()?.pid || null);
   const a = register({ harness: 'antigravity', sessionId: conv, pid, cwd: prev?.cwd || process.cwd(),
-    receiver: { kind: 'agy-agentapi', pid, ls, csrf, exe: process.env.ANTIGRAVITY_AGENTAPI_EXE || null } });
+    receiver: { kind: 'agy-agentapi', pid } });
+  // The credentials go to secrets/ (0600, never listed), not the registry.
+  writeSecret(a.id, { ls, csrf, exe: process.env.ANTIGRAVITY_AGENTAPI_EXE || null, at: Date.now() });
   log('agy attached', a.id, a.name, `ls=${ls}`);
   console.log(`crosstalk: attached. Other agents can now reach this conversation instantly as "${a.name}".`);
   process.exit(0);
@@ -95,6 +97,7 @@ export async function agyHook() {
   if (ev === 'PreInvocation') {
     const msgs = claim(id);
     const steps = msgs.map((m) => ({ systemMessage: { systemMessage: render(m) } }));
+    for (const m of msgs) markDelivered(id, m, 'agy-hook');
     if (msgs.length) log('delivered', msgs.map((m) => m.id).join(','), '-> agy via PreInvocation hook');
     // Hooks never see agy's agentapi credentials; only the agent's own shell
     // does. Once per agy process, ask the agent to run `agy-attach` so peers
@@ -114,6 +117,7 @@ export async function agyHook() {
     const msgs = !reason || reason === 'NO_TOOL_CALL' ? claim(id) : [];
     if (msgs.length) {
       register({ harness: 'antigravity', sessionId: conv, status: 'busy' });
+      for (const m of msgs) markDelivered(id, m, 'agy-hook');
       log('delivered', msgs.map((m) => m.id).join(','), '-> agy via Stop hook');
       return out({ decision: 'continue', reason: msgs.map(render).join('\n\n') });
     }
@@ -146,6 +150,7 @@ export async function codexHook() {
     const msgs = claim(id);
     if (msgs.length) {
       register({ harness: 'codex', sessionId: thread, status: 'busy' });
+      for (const m of msgs) markDelivered(id, m, 'codex-hook');
       log('delivered', msgs.map((m) => m.id).join(','), '-> codex via Stop hook');
       return out({ decision: 'block', reason: msgs.map(render).join('\n\n') });
     }

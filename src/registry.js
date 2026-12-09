@@ -2,9 +2,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock } from './store.js';
+import crypto from 'node:crypto';
+import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock, deleteSecret, writeSecret } from './store.js';
 import { isAlive } from './proc.js';
 import { fireWatchers, moveWatchers } from './threads.js';
+import { listChannels, joinChannel, leaveChannel } from './channels.js';
 
 export const HARNESS_LABEL = {
   claude: 'Claude Code',
@@ -17,9 +19,37 @@ const SHORT = { claude: 'claude', antigravity: 'agy', opencode: 'opencode', code
 
 export function shortHarness(h) { return SHORT[h] || h; }
 
+/**
+ * Agent id = harness prefix + 10 hex chars of sha256(harness:sessionId).
+ * (Ids used to be the first 8 chars of the session id, which collides for
+ * time-ordered UUIDv7s: two Codex threads started a minute apart shared one.)
+ */
 export function makeId(harness, sessionId) {
+  const h = crypto.createHash('sha256').update(`${harness}:${sessionId}`).digest('hex').slice(0, 10);
+  return `${shortHarness(harness)}-${h}`;
+}
+
+/** The pre-0.5 id scheme, only used to migrate old registry entries. */
+function legacyId(harness, sessionId) {
   const core = String(sessionId).replace(/^ses_/, '').replace(/[^A-Za-z0-9]/g, '');
   return `${shortHarness(harness)}-${core.slice(0, 8) || 'x'}`;
+}
+
+/** Move queued mail, watchers and room memberships from one agent id to another. */
+export function moveAgentState(fromId, toId) {
+  const from = inboxDir(fromId);
+  try {
+    const files = fs.readdirSync(from).filter((f) => f.endsWith('.json'));
+    if (files.length) fs.mkdirSync(inboxDir(toId), { recursive: true, mode: 0o700 });
+    for (const f of files) { try { fs.renameSync(path.join(from, f), path.join(inboxDir(toId), f)); } catch {} }
+    if (files.length) log('moved', files.length, 'queued message(s)', fromId, '->', toId);
+  } catch {}
+  moveWatchers(fromId, toId);
+  try {
+    for (const c of listChannels()) {
+      if (c.members.includes(fromId)) { joinChannel(c.name, toId); leaveChannel(c.name, fromId); }
+    }
+  } catch {}
 }
 
 function slug(s) {
@@ -48,6 +78,7 @@ export function liveAgents() {
 export function forget(id) {
   const a = getAgent(id);
   try { fs.unlinkSync(agentFile(id)); } catch {}
+  deleteSecret(id);
   if (a) { try { fireWatchers(a, 'exit'); } catch {} }
   // Leave unread mail around briefly in case the id comes back (resume); prune old.
   try {
@@ -68,26 +99,21 @@ export function forget(id) {
 export function adoptProvisional(harness, pid, realId) {
   for (const a of liveAgents()) {
     if (!a.provisional || a.harness !== harness || a.pid !== pid || a.id === realId) continue;
-    const from = inboxDir(a.id);
-    const to = inboxDir(realId);
-    try {
-      const files = fs.readdirSync(from).filter((f) => f.endsWith('.json'));
-      if (files.length) fs.mkdirSync(to, { recursive: true, mode: 0o700 });
-      for (const f of files) { try { fs.renameSync(path.join(from, f), path.join(to, f)); } catch {} }
-      if (files.length) log('adopted', files.length, 'queued message(s)', a.id, '->', realId);
-    } catch {}
-    moveWatchers(a.id, realId);
-    // Keep a name or role note the agent set while it was still provisional.
-    const real = getAgent(realId);
-    if (real && ((a.customName && !real.customName) || (a.note && !real.note))) {
-      const keep = {};
-      if (a.note && !real.note) keep.note = a.note;
-      if (a.customName && !real.customName && !liveAgents().some((x) => x.id !== a.id && x.id !== realId && x.name === a.name)) {
-        Object.assign(keep, { name: a.name, customName: true });
-      }
-      register({ harness: real.harness, sessionId: real.sessionId, ...keep });
-    }
+    moveAgentState(a.id, realId);
     try { fs.unlinkSync(agentFile(a.id)); } catch {}
+    // The real session keeps the address peers already saw: the provisional
+    // name (the real one got a "-xxxx" suffix only because the provisional
+    // still held the name), plus any custom name or role note set meanwhile.
+    const real = getAgent(realId);
+    if (!real) continue;
+    const keep = {};
+    if (a.note && !real.note) keep.note = a.note;
+    const nameFree = !liveAgents().some((x) => x.id !== realId && x.name === a.name);
+    if (nameFree && real.name !== a.name && (a.customName || (!real.customName && real.name.startsWith(`${a.name}-`)))) {
+      keep.name = a.name;
+      if (a.customName) keep.customName = true;
+    }
+    if (Object.keys(keep).length) register({ harness: real.harness, sessionId: real.sessionId, ...keep });
   }
 }
 
@@ -105,7 +131,25 @@ function uniqueName(base, id) {
 export function register(fields) {
   ensureDirs();
   if (!fields.harness || !fields.sessionId) throw new Error('register needs harness and sessionId');
+  // A field passed as undefined (e.g. a hook payload without cwd) must not wipe the stored value.
+  fields = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
   const id = fields.id || makeId(fields.harness, fields.sessionId);
+  // Upgrade an entry written under the pre-0.5 id scheme in place.
+  if (!fields.id && !fs.existsSync(agentFile(id))) {
+    const old = legacyId(fields.harness, fields.sessionId);
+    const legacy = old !== id ? getAgent(old) : null;
+    if (legacy && legacy.harness === fields.harness && legacy.sessionId === fields.sessionId) {
+      moveAgentState(old, id);
+      const rec = { ...legacy, id };
+      if (rec.receiver && rec.receiver.csrf) {
+        writeSecret(id, { ls: rec.receiver.ls, csrf: rec.receiver.csrf, exe: rec.receiver.exe || null, at: Date.now() });
+        rec.receiver = { kind: rec.receiver.kind, pid: rec.receiver.pid };
+      }
+      writeJsonAtomic(agentFile(id), rec);
+      try { fs.unlinkSync(agentFile(old)); } catch {}
+      log('migrated id', old, '->', id);
+    }
+  }
   return withLock(agentFile(id), () => {
     const prev = getAgent(id) || {};
     const now = Date.now();
@@ -126,7 +170,7 @@ export function rename(id, name) {
   const a = getAgent(id);
   if (!a) throw new Error(`unknown agent ${id}`);
   const clean = String(name).trim().replace(/\s+/g, '-').slice(0, 60);
-  if (!clean) throw new Error('empty name');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,59}$/.test(clean)) throw new Error('names may use letters, digits and . _ @ - only');
   if (liveAgents().some((x) => x.id !== id && x.name === clean)) throw new Error(`name "${clean}" is taken`);
   return register({ ...a, name: clean, customName: true });
 }

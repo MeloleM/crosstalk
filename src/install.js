@@ -182,10 +182,10 @@ const harnesses = {
         const r = run('codex', ['mcp', 'add', 'crosstalk', '--', q(NODE), q(CLI), 'mcp']);
         if (!r.ok) throw new Error(`codex mcp add failed: ${r.out}`);
         // Codex asks approval for each MCP tool and fails the call when it cannot
-        // prompt (e.g. inside a code-mode cell); pre-approve crosstalk's four tools.
+        // prompt (e.g. inside a code-mode cell); pre-approve all of crosstalk's tools.
         const toml = path.join(P.codexHome, 'config.toml');
         let text = fs.existsSync(toml) ? fs.readFileSync(toml, 'utf8') : '';
-        const add = ['list_agents', 'send_message', 'read_messages', 'whoami']
+        const add = ['list_agents', 'send_message', 'watch_agent', 'channel', 'read_messages', 'whoami']
           .filter((t) => !text.includes(`[mcp_servers.crosstalk.tools.${t}]`))
           .map((t) => `\n[mcp_servers.crosstalk.tools.${t}]\napproval_mode = "approve"\n`).join('');
         if (add) { backup(toml); fs.writeFileSync(toml, text + add); }

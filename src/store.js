@@ -97,52 +97,120 @@ export function inboxDir(agentId) {
   return path.join(INBOX_DIR, safeId(agentId));
 }
 
-/** Queue a message for an agent. Returns the path of the queued file. */
+/**
+ * Queue a message for an agent. The file name starts with the time it becomes
+ * deliverable (now, or msg.notBefore for a retry), so a sorted directory listing
+ * is the delivery order and backed-off retries simply wait their turn.
+ */
 export function enqueue(agentId, msg) {
   const dir = inboxDir(agentId);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, `${Date.now()}-${safeId(msg.id)}.json`);
+  const at = Math.max(Date.now(), Number(msg.notBefore) || 0);
+  const file = path.join(dir, `${at}-${safeId(msg.id)}.json`);
   writeJsonAtomic(file, msg);
+  writeReceipt(msg.id, agentId, { state: msg.attempts ? 'retry' : 'queued', attempt: msg.attempts || 0, error: msg.lastError || null });
   return file;
 }
 
-export function pending(agentId) {
-  try {
-    return fs.readdirSync(inboxDir(agentId)).filter((f) => f.endsWith('.json')).sort();
-  } catch { return []; }
+/** Waiting message files, oldest first. readyOnly skips retries still backing off. */
+export function pending(agentId, { readyOnly = false } = {}) {
+  let files;
+  try { files = fs.readdirSync(inboxDir(agentId)).filter((f) => f.endsWith('.json')).sort(); } catch { return []; }
+  if (!readyOnly) return files;
+  const now = Date.now();
+  return files.filter((f) => (parseInt(f, 10) || 0) <= now);
 }
 
 /**
- * Atomically take every waiting message for an agent. A message is claimed by
+ * Atomically take the ready messages for an agent. A message is claimed by
  * renaming its file, so when several receivers race for the same inbox (say a
- * hook and a sidecar) each message goes to exactly one of them.
+ * hook and a resident receiver) each message goes to exactly one of them.
+ * A message that already has a "delivered" receipt for this agent is a
+ * duplicate (for example re-queued after a crash) and is dropped here.
  */
-export function claim(agentId, { limit = 50 } = {}) {
+export function claim(agentId, { limit = 50, minAgeMs = 0 } = {}) {
   const dir = inboxDir(agentId);
   const out = [];
-  for (const f of pending(agentId).slice(0, limit)) {
+  const cutoff = Date.now() - minAgeMs;
+  for (const f of pending(agentId, { readyOnly: true })) {
+    if (out.length >= limit) break;
+    if (minAgeMs && (parseInt(f, 10) || 0) > cutoff) continue; // too fresh: leave it to a faster path
     const src = path.join(dir, f);
     const mine = `${src}.claimed-${process.pid}-${crypto.randomBytes(2).toString('hex')}`;
     try { fs.renameSync(src, mine); } catch { continue; } // someone else got it
     const msg = readJson(mine);
     try { fs.unlinkSync(mine); } catch {}
-    if (msg) out.push(msg);
+    if (!msg) continue;
+    if (receipt(msg.id, agentId)?.state === 'delivered') { log('dedupe', msg.id, agentId); continue; }
+    writeReceipt(msg.id, agentId, { state: 'leased', attempt: msg.attempts || 0 });
+    out.push(msg);
   }
   return out;
 }
 
-/** Put a message back after a failed delivery; gives up after 5 attempts. */
+/**
+ * Put a message back after a failed delivery, with exponential backoff
+ * (2s, 4s, 8s, 16s); the fifth failure goes to dead-letter.
+ */
 export function requeue(agentId, msg, error) {
   const attempts = (msg.attempts || 0) + 1;
-  const next = { ...msg, attempts, lastError: String(error && error.message ? error.message : error) };
+  const lastError = String(error && error.message ? error.message : error);
+  const next = { ...msg, attempts, lastError, notBefore: Date.now() + Math.min(60000, 1000 * 2 ** attempts) };
   if (attempts >= 5) {
     writeJsonAtomic(path.join(DEAD_DIR, `${Date.now()}-${safeId(msg.id)}.json`), { to: agentId, ...next });
-    log('dead-letter', agentId, msg.id, next.lastError);
+    writeReceipt(msg.id, agentId, { state: 'dead', attempt: attempts, error: lastError });
+    log('dead-letter', agentId, msg.id, lastError);
     return false;
   }
   enqueue(agentId, next);
   return true;
 }
+
+// ---------------------------------------------------------------- receipts
+// receipts/<msgId>/<agentId>.json: what actually happened to one message for
+// one recipient (queued -> leased -> delivered | retry | dead). Senders read
+// these instead of guessing from the inbox; claim() uses them to drop duplicates.
+
+const RECEIPTS_DIR = path.join(HOME, 'receipts');
+
+export function writeReceipt(msgId, agentId, fields) {
+  try {
+    const file = path.join(RECEIPTS_DIR, safeId(msgId), `${safeId(agentId)}.json`);
+    const prev = readJson(file) || {};
+    writeJsonAtomic(file, { v: 1, msg: msgId, to: agentId, via: null, attempt: 0, error: null, ...prev, ...fields, at: Date.now() });
+    if (Math.random() < 0.02) pruneDir(RECEIPTS_DIR, 7);
+  } catch (e) { log('receipt write failed', msgId, agentId, e.message); }
+}
+
+export function receipt(msgId, agentId) {
+  return readJson(path.join(RECEIPTS_DIR, safeId(msgId), `${safeId(agentId)}.json`));
+}
+
+/** Record a successful hand-over to the harness (it accepted the text). */
+export function markDelivered(agentId, msg, via) {
+  writeReceipt(msg.id || msg, agentId, { state: 'delivered', via, attempt: msg.attempts || 0, error: null });
+}
+
+function pruneDir(dir, days) {
+  try {
+    for (const d of fs.readdirSync(dir)) {
+      const p = path.join(dir, d);
+      if (Date.now() - fs.statSync(p).mtimeMs > days * 24 * 3600e3) fs.rmSync(p, { recursive: true, force: true });
+    }
+  } catch {}
+}
+
+// ---------------------------------------------------------------- secrets
+// Credentials (the agy language-server address + CSRF token) live apart from the
+// registry so listing agents never touches them; files are 0600 on POSIX.
+
+const SECRETS_DIR = path.join(HOME, 'secrets');
+export function writeSecret(agentId, data) {
+  fs.mkdirSync(SECRETS_DIR, { recursive: true, mode: 0o700 });
+  writeJsonAtomic(path.join(SECRETS_DIR, `${safeId(agentId)}.json`), data);
+}
+export function readSecret(agentId) { return readJson(path.join(SECRETS_DIR, `${safeId(agentId)}.json`)); }
+export function deleteSecret(agentId) { try { fs.unlinkSync(path.join(SECRETS_DIR, `${safeId(agentId)}.json`)); } catch {} }
 
 /** True once the given queued file has been claimed by a receiver. */
 export function wasClaimed(file) {
@@ -188,6 +256,9 @@ export function watchInboxes(onReady, { pollMs = 1500, agentId } = {}) {
       try { watcher = fs.watch(INBOX_DIR, kick); } catch {}
     }
   }
+  // An unhandled 'error' on an FSWatcher would crash the host process (for the
+  // OpenCode plugin that is OpenCode itself). Drop the watcher; the poll remains.
+  watcher?.on?.('error', (e) => { log('inbox watcher error', e.message); try { watcher.close(); } catch {} watcher = null; });
   const poll = setInterval(kick, pollMs);
   poll.unref?.();
   kick();

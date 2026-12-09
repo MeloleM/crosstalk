@@ -66,7 +66,10 @@ Everything below uses documented or first-party mechanisms of that harness:
 - Once the agent attaches, delivery goes through `agentapi` and no doorbell is needed.
 - Set `CROSSTALK_DOORBELL=0` to turn it off.
 
-Sessions that do not have crosstalk loaded still show up in `list_agents include_unmanaged=true`. On Windows you can reach them as a last resort with `allow_keystrokes`, which types the text into their console window the way a person would. It is off by default.
+Sessions that do not have crosstalk loaded still show up in `list_agents include_unmanaged=true`. On Windows you can reach them as a last resort with `allow_keystrokes`, which types the text into their console window the way a person would. Two conditions apply, because an agent should never decide on its own to type into your terminals:
+
+- You must switch it on yourself by setting `CROSSTALK_ALLOW_KEYSTROKES=1` in your environment.
+- It only ever targets coding-agent harness processes.
 
 ## Install
 
@@ -135,7 +138,10 @@ crosstalk doctor                         # install state + diagnostics
 ## Safety model
 
 - **Peer messages are not user approval.** Every delivered message says it came from another agent and should be treated like a teammate's request, within the receiver's own permissions. Each harness's permission prompts still apply.
-- **Local only.** State is plain files under `~/.crosstalk` in your user profile. Nothing leaves the machine; crosstalk makes no network calls.
+- **Local only.** State is plain files under `~/.crosstalk` in your user profile. On POSIX the directory is `0700` and its files `0600`. Nothing leaves the machine; crosstalk makes no network calls.
+- **Credentials are kept apart.** The one credential crosstalk handles, an `agy` session's local agentapi token, lives in `~/.crosstalk/secrets/`, never in the registry. It is deleted when it stops working or the session ends.
+- **Envelopes can't be forged.** Ids are validated, attributes escaped, and any `<crosstalk-…>` tag inside a message body is neutralized, so a message can't impersonate another sender or your user.
+- **Receipts, not guesses.** `receipts/<msg>/<agent>.json` records what really happened to each message: queued, leased, delivered, retry or dead. Failed deliveries back off exponentially, and duplicates are dropped.
 - **Loop guard.** Each sender may send at most 30 messages to one recipient per 10 minutes. Messages are capped at 200k characters, and long ones are stored as files and sent as a link.
 - **Harness terms.** crosstalk uses each vendor's supported extension surfaces: MCP servers, hooks, plugins, sidecars and first-party CLIs (`agentapi`, `codex queue`). It never extracts OAuth credentials and never runs an agent headless on your account.
 
@@ -166,6 +172,11 @@ The agents on the crosstalk team built these, each for its own harness:
 - **[`packaging/antigravity/`](packaging/antigravity/)** is a native Antigravity plugin, built by Gemini in Antigravity. It bundles the MCP server, the hooks and the desktop-app sidecar, and passes `agy plugin validate --strict`. Install it with `agy plugin install ./packaging/antigravity/crosstalk`, after `npm i -g @melolem/crosstalk` so the plugin can find the CLI. In that case use it instead of `crosstalk install --only antigravity`.
 - **[`packaging/codex/`](packaging/codex/)** is a draft Codex plugin and marketplace, built by Codex. It is assembled with `node packaging/codex/build.mjs`. Tool approvals and hook trust are still set in `config.toml` and with `/hooks`.
 - **`.claude-plugin/`** (repo root) is the Claude Code plugin: `/plugin install crosstalk --marketplace MeloleM/crosstalk`.
+
+## Design docs
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) covers the current architecture, the v1.0 target (protocol, adapter interface, delivery semantics, identity, security, testing) and the roadmap. It was written by a Fable architect subagent and reviewed by the Antigravity agent.
+- [`protocol/v1/`](protocol/v1/) holds the JSON Schemas for messages, receipts and agent records, written by the Antigravity agent. `src/schema.js` validates against them.
 
 ## Adding a harness
 
