@@ -6,18 +6,27 @@ import { claim, log } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
 import { render } from './deliver.js';
 
+// Some harnesses (Codex) leave stdin open after writing the payload, so stop
+// reading as soon as a complete JSON object has arrived instead of waiting for EOF.
 function readStdin() {
   return new Promise((resolve) => {
     let data = '';
     if (process.stdin.isTTY) return resolve('');
+    const done = () => { clearTimeout(timer); process.stdin.pause(); resolve(data); };
+    const timer = setTimeout(done, 2000);
     process.stdin.setEncoding('utf8');
-    process.stdin.on('data', (d) => { data += d; });
-    process.stdin.on('end', () => resolve(data));
-    setTimeout(() => resolve(data), 3000);
+    process.stdin.on('data', (d) => {
+      data += d;
+      try { JSON.parse(data); done(); } catch {}
+    });
+    process.stdin.on('end', done);
   });
 }
 
-function out(obj) { process.stdout.write(obj ? JSON.stringify(obj) : ''); }
+// Write the result and exit right away; nothing may keep a hook process alive.
+function out(obj) {
+  process.stdout.write(obj ? JSON.stringify(obj) : '', () => process.exit(0));
+}
 
 function hostPid(harness, id) {
   const prev = getAgent(id);
