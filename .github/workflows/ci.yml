@@ -1,12 +1,12 @@
 name: ci
 
-# Docs-only changes don't run the matrix (and so don't cancel a run of real code).
+# Runs only for major releases (a vX.Y.0 tag) or when started by hand
+# (Actions tab > ci > Run workflow, or `gh workflow run ci`). Everyday pushes and
+# patch releases are covered by `npm test` locally.
 on:
   push:
-    branches: [main]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
-  pull_request:
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+    tags: ['v*.*.0']
+  workflow_dispatch:
 
 # A newer push to the same branch supersedes older runs.
 concurrency:
