@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.5
+- README only, so the npm page gets it: a hero loop of a real doorbell delivery, and the 42-second promo video ([release v0.7.4](https://github.com/MeloleM/crosstalk/releases/tag/v0.7.4)). The code is identical to 0.7.4.
+
 ## 0.7.4
 Fixes from Gemini's review of 0.7.2 and 0.7.3:
 - **Codex liveness comes from the daemon.** It is now asked which threads are loaded (`thread/loaded/list` over `codex app-server proxy`). That replaced 0.7.3's window-count guess, which could retire the thread of an open but long-idle window after `/new` in another one, and could hide every thread when the process scan failed. The guess remains as a fallback when the daemon can't be asked, but it only hides threads and never retires one. Codex one-shot subcommands (`queue`, `exec`, `mcp`, ...) no longer count as windows.
