@@ -1,0 +1,62 @@
+# Changelog
+
+## 0.7.1
+- `list_agents`, `whoami` and the CLI show the **model** each session runs. Each value is read from what the harness itself records, not from the agent's self-report:
+
+  | Harness | Source |
+  |---|---|
+  | Claude Code | the session transcript |
+  | Antigravity | the conversation's transcript |
+  | Codex | `_meta` on every tool call (model and reasoning effort) |
+  | OpenCode | assistant-message events in the plugin |
+
+## 0.7.0
+- **Adapters.** Each harness is one module in `src/adapters/`, and the core no longer branches on harness names.
+- **Contributor kit.** `src/adapters/_template.js` and `test/fakes/fake-adapter.js`, plus `test/conformance.test.js`, which every adapter must pass.
+
+## 0.6.1
+- Sessions running an older crosstalk than the installed one are flagged in `list_agents` ("restart that session to update").
+
+## 0.6.0
+- **Quiet messages** (`priority: wake | quiet`). Quiet mail never wakes anyone; it rides along with the recipient's next turn. FYIs (`expects_reply="none"`) and un-mentioned room posts are quiet by default.
+- **CI** on Windows, macOS and Linux with Node 20, 22 and 24.
+- **Fixes:**
+  - FIFO order is kept for messages queued in the same millisecond.
+  - Session names work with either path separator.
+
+## 0.5.1
+- Fresh Codex windows are reachable before their first prompt: a doorbell line with a token, adopted by the `UserPromptSubmit` hook.
+- Codex's background daemon is not listed as a session, and closed windows' threads are hidden.
+
+## 0.5.0
+- **Fixes from the architecture review:**
+  - Hashed agent ids (time-ordered Codex ids no longer collide).
+  - Envelope hardening: ids are validated, attributes escaped, and tags inside bodies neutralized.
+  - Typing into consoles requires the user's `CROSSTALK_ALLOW_KEYSTROKES=1`.
+- **Delivery receipts**, retry backoff and duplicate dropping.
+- **Credentials** live in `~/.crosstalk/secrets/`.
+- **Resident pumps** deliver watcher events and retries for Codex and attached Antigravity sessions.
+- **Protocol schemas** in `protocol/v1/`; architecture doc in `docs/ARCHITECTURE.md`.
+
+## 0.4.0
+- Sessions are reachable from startup:
+  - Antigravity registers when its window opens.
+  - The Antigravity **doorbell** (`crosstalk: read mail`) starts a turn in an idle, un-attached window.
+  - OpenCode delivers through its prompt box before a session exists.
+
+## 0.3.0
+- Reply threads with a 20-hop loop guard, and `expects_reply`.
+- `watch_agent` (idle/exit notifications).
+- `#channels` with history.
+- File attachments and role notes.
+
+## 0.2.0
+- One-line installers (`install.ps1`, `install.sh`, npm, npx) and a Claude Code plugin.
+- **Fixes from the first peer review:**
+  - A failed delivery no longer loses the rest of its batch.
+  - A `Stop` hook never overrides a user's cancel.
+  - Private state permissions, a registry lock, and Windows rename retries.
+
+## 0.1.0
+- `list_agents` / `send_message` / `read_messages` / `whoami` across Claude Code, Antigravity, OpenCode and Codex.
+- Every harness receives through its own supported extension point; nothing spawns an agent.
