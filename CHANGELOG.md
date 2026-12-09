@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.2
+- **OpenCode:** the TUI now switches to the session crosstalk created, so you see the conversation. The plugin client in OpenCode 1.19 has no `tui.selectSession`, so crosstalk falls back to the `tui.session.select` event, then to the server route. Verified live.
+
 ## 0.8.1
 - **OpenCode:** a message to an OpenCode window that has no session yet no longer goes through the TUI prompt box. Typing into the box broke delivery when the user was writing in it: the message landed in their draft unsent, but was logged as delivered. crosstalk now creates the session through the SDK, prompts it, and switches the TUI to it (`tui.selectSession`).
 
