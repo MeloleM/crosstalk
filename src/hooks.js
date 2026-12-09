@@ -13,12 +13,14 @@ import { render } from './deliver.js';
 function readStdin() {
   return new Promise((resolve) => {
     let data = '';
+    let finished = false;
     if (process.stdin.isTTY) return resolve('');
-    const done = () => { clearTimeout(timer); process.stdin.pause(); resolve(data); };
+    const done = () => { if (finished) return; finished = true; clearTimeout(timer); process.stdin.pause(); resolve(data); };
     const timer = setTimeout(done, 2000);
     process.stdin.setEncoding('utf8');
     process.stdin.on('data', (d) => {
       data += d;
+      if (!data.trimEnd().endsWith('}')) return; // cheap check before parsing
       try { JSON.parse(data); done(); } catch {}
     });
     process.stdin.on('end', done);
@@ -63,6 +65,10 @@ export async function agyAttach() {
   }
   let conv = process.env.ANTIGRAVITY_CONVERSATION_ID;
   try { conv = JSON.parse(process.env.ANTIGRAVITY_SOURCE_METADATA || '{}').rootConversationId || conv; } catch {}
+  if (!conv) {
+    console.log('crosstalk agy-attach: no conversation id in this shell (ANTIGRAVITY_CONVERSATION_ID is not set).');
+    process.exit(1);
+  }
   const id = makeId('antigravity', conv);
   const prev = getAgent(id);
   const pid = prev && isAlive(prev.pid) ? prev.pid : (findHarnessAncestor()?.pid || null);
@@ -104,6 +110,10 @@ export async function agyHook() {
     return out(steps.length ? { injectSteps: steps } : {});
   }
   if (ev === 'Stop') {
+    // Only continue a turn that ended normally. Never override a user's cancel,
+    // an error, or a budget/invocation limit; the hooks deliver next turn.
+    const reason = input.terminationReason;
+    if (reason && reason !== 'NO_TOOL_CALL') return out({});
     const msgs = claim(id);
     if (!msgs.length) return out({});
     register({ harness: 'antigravity', sessionId: conv, status: 'busy' });
@@ -121,10 +131,10 @@ export async function codexHook() {
   try { input = JSON.parse((await readStdin()) || '{}'); } catch {}
   const ev = input.hook_event_name || input.hookEventName;
   const thread = input.session_id || input.thread_id;
-  if (!thread) return out(null);
+  if (!thread) return out({});
   const id = makeId('codex', thread);
 
-  if (ev === 'SessionEnd') { forget(id); return out(null); }
+  if (ev === 'SessionEnd') { forget(id); return out({}); }
 
   const pid = hostPid('codex', id);
   register({ harness: 'codex', sessionId: thread, pid, cwd: input.cwd, status: ev === 'Stop' ? 'idle' : 'busy',
@@ -140,5 +150,5 @@ export async function codexHook() {
       return out({ decision: 'block', reason: msgs.map(render).join('\n\n') });
     }
   }
-  return out(null);
+  return out({});
 }

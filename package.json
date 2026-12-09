@@ -1,5 +1,5 @@
 {
-  "name": "crosstalk-agents",
+  "name": "@melolem/crosstalk",
   "version": "0.2.0",
   "description": "ListAgents + SendMessage across coding-agent harnesses (Claude Code, Antigravity, OpenCode, Codex). Peer-to-peer messaging between sessions you already have open - no meta-harness, no spawning.",
   "type": "module",
@@ -29,5 +29,16 @@
     "opencode",
     "codex"
   ],
-  "license": "PolyForm-Noncommercial-1.0.0"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MeloleM/crosstalk.git"
+  },
+  "homepage": "https://github.com/MeloleM/crosstalk#readme",
+  "bugs": {
+    "url": "https://github.com/MeloleM/crosstalk/issues"
+  },
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "publishConfig": {
+    "access": "public"
+  }
 }

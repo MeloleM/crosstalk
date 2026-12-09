@@ -38,9 +38,10 @@ const P = {
 
 const say = (dry, ...a) => console.log(dry ? '[dry-run]' : '  ✓', ...a);
 
-/** A path with no spaces, for commands that go through `cmd /c`. */
+/** A path that survives `cmd /c` (Windows: 8.3 short form) or `sh -c` (POSIX: single-quoted). */
 function shellSafe(p) {
-  if (process.platform !== 'win32' || !/\s/.test(p)) return p;
+  if (process.platform !== 'win32') return /[^A-Za-z0-9_./:@%+=,-]/.test(p) ? `'${p.replace(/'/g, "'\\''")}'` : p;
+  if (!/\s/.test(p)) return p;
   const r = spawnSync('cmd.exe', ['/d', '/c', `for %I in ("${p}") do @echo %~sI`], { encoding: 'utf8', windowsHide: true });
   const short = (r.stdout || '').trim().split(/\r?\n/).pop();
   return short && !/\s/.test(short) ? short : `"${p}"`;
@@ -125,7 +126,7 @@ const harnesses = {
       if (!dry) {
         fs.mkdirSync(sc, { recursive: true });
         writeJsonAtomic(path.join(sc, 'sidecar.json'), {
-          command: 'node', args: [CLI, 'agy-sidecar'], restart_policy: 'always', display_name: 'crosstalk',
+          command: NODE, args: [CLI, 'agy-sidecar'], restart_policy: 'always', display_name: 'crosstalk',
           description: 'Delivers crosstalk messages from other agent harnesses into this Antigravity session (agentapi send-message).',
         });
       }

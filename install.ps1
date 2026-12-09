@@ -8,7 +8,7 @@ if (-not $node) { Write-Host 'crosstalk needs Node.js 18 or newer: https://nodej
 $major = [int]((& node -p 'process.versions.node.split(".")[0]'))
 if ($major -lt 18) { Write-Host "crosstalk needs Node.js 18+, found $(node --version)" -ForegroundColor Red; return }
 Write-Host 'Installing crosstalk (npm global package) ...'
-& npm install -g github:MeloleM/crosstalk --no-fund --no-audit
+& npm install -g @melolem/crosstalk --no-fund --no-audit
 if ($LASTEXITCODE -ne 0) { Write-Host 'npm install failed' -ForegroundColor Red; return }
 & crosstalk install
 Write-Host "`nDone. Restart your agent sessions, then try:  crosstalk list --all"

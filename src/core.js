@@ -11,11 +11,32 @@ const sendLog = new Map(); // "from->to" -> timestamps, to stop runaway loops
 function rateLimited(fromId, toId) {
   const key = `${fromId}->${toId}`;
   const now = Date.now();
+  for (const [k, ts] of sendLog) if (!ts.some((t) => now - t < 10 * 60e3)) sendLog.delete(k);
   const recent = (sendLog.get(key) || []).filter((t) => now - t < 10 * 60e3);
   if (recent.length >= 30) return true;
   recent.push(now);
   sendLog.set(key, recent);
   return false;
+}
+
+/**
+ * Claim everything waiting for target and hand it over one by one. If one
+ * delivery fails, that message is requeued (counting the attempt) and the ones
+ * after it go back unchanged, so nothing claimed is ever dropped.
+ */
+async function deliverAll(target, deliverOne, via) {
+  const msgs = claim(target.id);
+  for (let i = 0; i < msgs.length; i++) {
+    try {
+      await deliverOne(msgs[i]);
+      log('delivered', msgs[i].id, '->', target.name, `via ${via}`);
+    } catch (e) {
+      requeue(target.id, msgs[i], e);
+      for (const rest of msgs.slice(i + 1)) enqueue(target.id, rest);
+      return e;
+    }
+  }
+  return null;
 }
 
 /** How a message reaches an agent right now, in words. */
@@ -142,26 +163,21 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
     const until = Date.now() + 2500;
     while (Date.now() < until && !wasClaimed(file)) await new Promise((res) => setTimeout(res, 250));
     if (wasClaimed(file)) return { ok: true, delivered: true, how: 'picked up by the Codex thread (read_messages)', target: target.name };
-    for (const m of claim(target.id)) {
-      try { await sendToCodex(target.sessionId, render(m)); log('delivered', m.id, '->', target.name, 'via codex queue'); } catch (e) {
-        requeue(target.id, m, e);
-        return { ok: false, error: `Codex rejected the message: ${e.message}`, target: target.name };
-      }
-    }
+    const err = await deliverAll(target, (m) => sendToCodex(target.sessionId, render(m)), 'codex queue');
+    if (err) return { ok: false, error: `Codex rejected the message: ${err.message}`, target: target.name };
     return { ok: true, delivered: true, how: 'queued into the Codex thread (codex queue)', target: target.name };
   }
 
   if (target.harness === 'antigravity' && target.receiver?.kind === 'agy-agentapi' && isAlive(target.receiver.pid)) {
     // The agy session attached its local agentapi endpoint: deliver now.
-    for (const m of claim(target.id)) {
-      try {
-        await sendToAntigravity(target.sessionId, render(m), `crosstalk: message from ${m.from.name}`, target.receiver);
-        log('delivered', m.id, '->', target.name, 'via agentapi');
-      } catch (e) {
-        requeue(target.id, m, e);
-        register({ harness: target.harness, sessionId: target.sessionId, receiver: { ...target.receiver, kind: 'agy-hooks', pid: null } });
-        return { ok: true, delivered: false, how: `agentapi failed (${e.message}); will arrive at its next turn via hooks`, target: target.name };
-      }
+    const err = await deliverAll(target,
+      (m) => sendToAntigravity(target.sessionId, render(m), `crosstalk: message from ${m.from.name}`, target.receiver), 'agentapi');
+    if (err) {
+      // Stale endpoint (agy restarted?): forget the credentials and let the
+      // hooks deliver at the next turn, which also asks the agent to re-attach.
+      register({ harness: target.harness, sessionId: target.sessionId, attachAskedPid: null,
+        receiver: { kind: 'agy-hooks', pid: null, ls: null, csrf: null, exe: null } });
+      return { ok: true, delivered: false, how: `agentapi failed (${err.message}); will arrive at its next turn via hooks`, target: target.name };
     }
     return { ok: true, delivered: true, how: 'instant (Antigravity agentapi)', target: target.name };
   }

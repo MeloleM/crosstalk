@@ -99,7 +99,7 @@ function startClaudeReceiver() {
         }
       }
     } finally { busy = false; }
-  });
+  }, { agentId: self.id });
   const beat = setInterval(() => { try { ensureSelf(); } catch {} }, 30000);
   beat.unref?.();
 }

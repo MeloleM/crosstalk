@@ -9,7 +9,9 @@ import { render, sendToAntigravity, agentapiAvailable } from './deliver.js';
 
 export async function runAgySidecar() {
   const host = findHarnessAncestor();
-  const agyPid = host && host.harness === 'antigravity' ? host.pid : null;
+  // Under the desktop app the parent may not be a recognised exe; if Antigravity
+  // gave us agentapi credentials we are its sidecar regardless, so use our parent.
+  const agyPid = host && host.harness === 'antigravity' ? host.pid : (agentapiAvailable() ? process.ppid : null);
   log('agy sidecar start', `agy=${agyPid}`, `agentapi=${agentapiAvailable()}`);
   if (!agyPid) { log('agy sidecar: not running under agy; exiting'); return; }
   if (!agentapiAvailable()) log('agy sidecar: ANTIGRAVITY_LS_ADDRESS/CSRF not provided; cannot push (hooks still deliver at turn boundaries)');

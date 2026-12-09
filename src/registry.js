@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log } from './store.js';
+import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock } from './store.js';
 import { isAlive } from './proc.js';
 
 export const HARNESS_LABEL = {
@@ -71,18 +71,20 @@ export function register(fields) {
   ensureDirs();
   if (!fields.harness || !fields.sessionId) throw new Error('register needs harness and sessionId');
   const id = fields.id || makeId(fields.harness, fields.sessionId);
-  const prev = getAgent(id) || {};
-  const now = Date.now();
-  const merged = { ...prev, ...fields, id, updatedAt: now };
-  if (!prev.startedAt) merged.startedAt = fields.startedAt || now;
-  if (!merged.name || (!fields.name && !prev.customName)) {
-    const base = `${slug(path.basename(merged.cwd || os.homedir()))}@${shortHarness(merged.harness)}`;
-    merged.name = prev.name && prev.name.startsWith(base) ? prev.name : uniqueName(base, id);
-  }
-  if (fields.receiver) merged.receiver = { ...(prev.receiver || {}), ...fields.receiver, stale: false };
-  writeJsonAtomic(agentFile(id), merged);
-  if (!prev.id) log('registered', id, merged.name, merged.harness, `pid=${merged.pid}`);
-  return merged;
+  return withLock(agentFile(id), () => {
+    const prev = getAgent(id) || {};
+    const now = Date.now();
+    const merged = { ...prev, ...fields, id, updatedAt: now };
+    if (!prev.startedAt) merged.startedAt = fields.startedAt || now;
+    if (!merged.name || (!fields.name && !prev.customName)) {
+      const base = `${slug(path.basename(merged.cwd || os.homedir()))}@${shortHarness(merged.harness)}`;
+      merged.name = prev.name && prev.name.startsWith(base) ? prev.name : uniqueName(base, id);
+    }
+    if (fields.receiver) merged.receiver = { ...(prev.receiver || {}), ...fields.receiver, stale: false };
+    writeJsonAtomic(agentFile(id), merged);
+    if (!prev.id) log('registered', id, merged.name, merged.harness, `pid=${merged.pid}`);
+    return merged;
+  });
 }
 
 export function rename(id, name) {

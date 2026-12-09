@@ -108,6 +108,14 @@ export function findCodex() {
     if (fs.existsSync(npmJs)) return { file: process.execPath, pre: [npmJs] };
     const standalone = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe');
     if (fs.existsSync(standalone)) return { file: standalone, pre: [] };
+    // Anything else on PATH (nvm, pnpm, scoop, ...): prefer a real .exe, else the
+    // npm shim's codex.js next to a .cmd, so we never need a shell.
+    const where = spawnSync('where.exe', ['codex'], { encoding: 'utf8', windowsHide: true });
+    for (const hit of (where.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+      if (/\.exe$/i.test(hit)) return { file: hit, pre: [] };
+      const js = path.join(path.dirname(hit), 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+      if (fs.existsSync(js)) return { file: process.execPath, pre: [js] };
+    }
     return null;
   }
   const which = spawnSync('which', ['codex'], { encoding: 'utf8' });
@@ -170,6 +178,8 @@ public static class CtType {
 
 export function typeIntoConsole(pid, text) {
   if (process.platform !== 'win32') return Promise.reject(new Error('keystroke delivery is Windows-only (use tmux send-keys elsewhere)'));
+  if (!Number.isInteger(pid) || pid <= 0) return Promise.reject(new Error(`invalid pid: ${pid}`));
+  if (!text || !String(text).trim()) return Promise.reject(new Error('nothing to type'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crosstalk-'));
   const ps1 = path.join(dir, 'type.ps1');
   const txt = path.join(dir, 'text.txt');
@@ -179,9 +189,11 @@ export function typeIntoConsole(pid, text) {
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-TargetPid', String(pid), '-TextFile', txt],
       { windowsHide: true });
     let out = '';
+    const timer = setTimeout(() => child.kill(), 30000);
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
     child.on('close', () => {
+      clearTimeout(timer);
       fs.rmSync(dir, { recursive: true, force: true });
       out.trim().endsWith('ok') ? resolve() : reject(new Error(out.trim() || 'keystroke delivery failed'));
     });

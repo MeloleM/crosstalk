@@ -27,7 +27,7 @@ export function processTable({ maxAgeMs = 5000 } = {}) {
       if (m) table.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), name: m[3].split('/').pop() });
     }
   }
-  cache = { at: Date.now(), table };
+  if (table.size) cache = { at: Date.now(), table }; // never cache a failed/timed-out scan
   return table;
 }
 
@@ -48,7 +48,7 @@ export function ancestors(pid = process.pid) {
 }
 
 const HARNESS_EXES = [
-  { harness: 'antigravity', re: /^agy(\.exe)?$/i },
+  { harness: 'antigravity', re: /^(agy|antigravity)(\.exe)?$/i }, // CLI, and the desktop app
   { harness: 'opencode', re: /^opencode(\.exe)?$/i },
   { harness: 'codex', re: /^codex(\.exe)?$/i },
   { harness: 'claude', re: /^claude(\.exe)?$/i },

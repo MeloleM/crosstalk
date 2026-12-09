@@ -67,14 +67,14 @@ curl -fsSL https://raw.githubusercontent.com/MeloleM/crosstalk/main/install.sh |
 **With npm.** Both scripts above do this for you:
 
 ```bash
-npm install -g github:MeloleM/crosstalk
+npm install -g @melolem/crosstalk
 crosstalk install                       # add --only antigravity,codex or --dry-run
 ```
 
 **No global install.** crosstalk copies itself to `~/.crosstalk/app`, so the configs it writes keep working after npx's cache is cleared:
 
 ```bash
-npx -y github:MeloleM/crosstalk install
+npx -y @melolem/crosstalk install
 ```
 
 **Claude Code only**, as a plugin, from inside Claude Code:
@@ -138,6 +138,14 @@ In the matrix below, each cell is the time from queueing a message to its delive
 | **Codex** | ✅ socket: 0.13 s | ✅ `PreInvocation` hook (mid-turn) | ✅ plugin: 0.09 s | — |
 
 Each harness also loads crosstalk automatically in new sessions once installed. In Codex, the installer pre-approves crosstalk's four tools (`approval_mode = "approve"`), because Codex fails MCP calls it cannot prompt for.
+
+## Harness-native plugin packages
+
+The agents on the crosstalk team built these, each for its own harness:
+
+- **[`packaging/antigravity/`](packaging/antigravity/)** is a native Antigravity plugin, built by Gemini in Antigravity. It bundles the MCP server, the hooks and the desktop-app sidecar, and passes `agy plugin validate --strict`. Install it with `agy plugin install ./packaging/antigravity/crosstalk`, after `npm i -g @melolem/crosstalk` so the plugin can find the CLI. In that case use it instead of `crosstalk install --only antigravity`.
+- **[`packaging/codex/`](packaging/codex/)** is a draft Codex plugin and marketplace, built by Codex. It is assembled with `node packaging/codex/build.mjs`. Tool approvals and hook trust are still set in `config.toml` and with `/hooks`.
+- **`.claude-plugin/`** (repo root) is the Claude Code plugin: `/plugin install crosstalk --marketplace MeloleM/crosstalk`.
 
 ## Adding a harness
 

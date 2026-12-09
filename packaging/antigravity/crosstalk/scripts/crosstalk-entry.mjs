@@ -5,7 +5,7 @@
 //   2. Explicit CROSSTALK_CLI environment variable
 //   3. Monorepo checkout (../../../bin/crosstalk.js, when loaded in-place)
 //   4. Recorded install path in ~/.crosstalk/install.json
-//   5. `crosstalk` binary on PATH (e.g. `npm link` or `npm i -g crosstalk-agents`)
+//   5. `crosstalk` binary on PATH (e.g. `npm link` or `npm i -g @melolem/crosstalk`)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,7 +39,7 @@ async function main() {
     return;
   }
 
-  // Fallback to `crosstalk` on PATH (installed via `npm link` or `npm i -g crosstalk-agents`).
+  // Fallback to `crosstalk` on PATH (installed via `npm link` or `npm i -g @melolem/crosstalk`).
   const bin = process.platform === 'win32' ? 'crosstalk.cmd' : 'crosstalk';
   const child = spawn(bin, process.argv.slice(2), {
     stdio: 'inherit',
@@ -54,7 +54,7 @@ async function main() {
     }
     console.error(
       'crosstalk plugin: could not locate bin/crosstalk.js. ' +
-      'Run `npm link` in the crosstalk repo, install `crosstalk-agents` globally, ' +
+      'Run `npm link` in the crosstalk repo, install `@melolem/crosstalk` globally, ' +
       'or set CROSSTALK_CLI to the path of bin/crosstalk.js.'
     );
     process.exit(1);

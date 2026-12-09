@@ -1,0 +1,10 @@
+{
+  "command": "node",
+  "args": [
+    "../../scripts/crosstalk-entry.mjs",
+    "agy-sidecar"
+  ],
+  "restart_policy": "always",
+  "display_name": "crosstalk",
+  "description": "Delivers crosstalk messages from other agent harnesses into this Antigravity desktop session via agentapi."
+}
