@@ -42,10 +42,12 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     status: 'idle', provisional: true, receiver: { kind: 'opencode-plugin', pid },
   });
 
-  async function deliver(a, m) {
-    const text = render(m);
+  // Deliver a batch as ONE prompt (one text part per message), so waiting quiet
+  // mail rides along with the wake message instead of costing a turn of its own.
+  async function deliver(a, msgs) {
+    const texts = msgs.map(render);
     if (a.provisional) {
-      const r1 = await client.tui.appendPrompt({ body: { text } });
+      const r1 = await client.tui.appendPrompt({ body: { text: texts.join('\n\n') } });
       if (r1 && r1.error) throw new Error(JSON.stringify(r1.error));
       const r2 = await client.tui.submitPrompt();
       if (r2 && r2.error) throw new Error(JSON.stringify(r2.error));
@@ -54,7 +56,7 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     const res = await client.session.promptAsync({
       path: { id: a.sessionId },
       query: a.cwd ? { directory: a.cwd } : undefined,
-      body: { parts: [{ type: 'text', text }] },
+      body: { parts: texts.map((text) => ({ type: 'text', text })) },
     });
     if (res && res.error) throw new Error(JSON.stringify(res.error));
     return 'opencode promptAsync';
@@ -71,17 +73,16 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
         // session.promptAsync once it is adopted (no racing TUI submissions).
         const busyNow = (known.get(a.sessionId) || {}).status === 'busy';
         const msgs = claim(a.id, { limit: a.provisional ? 1 : 50, includeQuiet: busyNow });
-        for (let i = 0; i < msgs.length; i++) {
-          try {
-            const via = await deliver(a, msgs[i]);
-            markDelivered(a.id, msgs[i], via);
-            log('delivered', msgs[i].id, '->', a.name, 'via', via);
-          } catch (e) {
-            log('opencode delivery failed', msgs[i].id, e.message);
-            requeue(a.id, msgs[i], e);
-            for (const rest of msgs.slice(i + 1)) enqueue(a.id, rest); // never drop the rest of a batch
-            break;
-          }
+        if (!msgs.length) continue;
+        if (!busyNow && !a.provisional) msgs.push(...claim(a.id, { includeQuiet: true })); // ride along
+        try {
+          const via = await deliver(a, msgs);
+          for (const m of msgs) markDelivered(a.id, m, via);
+          log('delivered', msgs.map((m) => m.id).join(','), '->', a.name, 'via', via);
+        } catch (e) {
+          log('opencode delivery failed', msgs.map((m) => m.id).join(','), e.message);
+          requeue(a.id, msgs[0], e);
+          for (const rest of msgs.slice(1)) enqueue(a.id, rest); // never drop the rest of a batch
         }
       }
     } finally { busy = false; }

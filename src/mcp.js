@@ -122,7 +122,10 @@ function startClaudeReceiver() {
       // Quiet mail is posted only while the session is already busy, so it is
       // read between tool calls instead of starting a turn of its own.
       const busyNow = claudeSessionById(self.sessionId)?.status === 'busy';
-      for (const m of claim(self.id, { includeQuiet: busyNow })) {
+      const batch = claim(self.id, { includeQuiet: busyNow });
+      // If a wake message is starting a turn anyway, quiet mail rides along in it.
+      if (!busyNow && batch.length) batch.push(...claim(self.id, { includeQuiet: true }));
+      for (const m of batch) {
         try { await postToClaude(socket, token, render(m)); markDelivered(self.id, m, 'claude-socket'); log('delivered', m.id, '->', self.name, 'via claude pipe'); } catch (e) {
           log('claude delivery failed', m.id, e.message);
           requeue(self.id, m, e);

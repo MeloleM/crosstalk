@@ -135,7 +135,11 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
       }
     }
     const procs = harnessProcesses();
+    // Codex threads register under the shared daemon's pid, so pair listed
+    // threads with open Codex windows instead of matching pids.
+    let codexPaired = agents.filter((a) => a.harness === 'codex' && !a.provisional).length;
     for (const p of procs) {
+      if (p.harness === 'codex' && p.role === 'tui' && codexPaired > 0) { codexPaired--; continue; }
       if (knownPids.has(p.pid) || p.harness === 'claude') continue;
       // skip helper processes whose parent is the same harness (workers, daemons)
       if (procs.some((q) => q.pid === p.ppid && q.harness === p.harness)) continue;
