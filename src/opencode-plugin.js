@@ -8,6 +8,8 @@ import { claim, requeue, enqueue, watchInboxes, log, markDelivered } from './sto
 import { render } from './deliver.js';
 import { VERSION } from './version.js';
 
+const stoppers = new Set();
+
 export const CrosstalkPlugin = async ({ client, directory }) => {
   const pid = process.pid;
   const known = new Map(); // sessionID -> { parentID, title, directory, status }
@@ -65,18 +67,21 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
   }
 
   let busy = false;
-  watchInboxes(async () => {
+  const stop = watchInboxes(async () => {
     if (busy) return;
     busy = true;
     try {
       for (const a of liveAgents().filter((x) => x.harness === 'opencode' && x.pid === pid)) {
-        // Before the first session exists, submit one message at a time: that
-        // first submission creates the session, and the rest then go through
-        // session.promptAsync once it is adopted (no racing TUI submissions).
+        // Before the first session exists, submit one wake message at a time:
+        // that first submission creates the session, and the rest then go
+        // through session.promptAsync once it is adopted (no racing TUI
+        // submissions).
         const busyNow = (known.get(a.sessionId) || {}).status === 'busy';
         const msgs = claim(a.id, { limit: a.provisional ? 1 : 50, includeQuiet: busyNow });
         if (!msgs.length) continue;
-        if (!busyNow && !a.provisional) msgs.push(...claim(a.id, { includeQuiet: true })); // ride along
+        // Waking an idle session (the TUI submission that creates the first
+        // session included): waiting quiet mail rides along in the same prompt.
+        if (!busyNow) msgs.push(...claim(a.id, { includeQuiet: true }));
         try {
           const via = await deliver(a, msgs);
           for (const m of msgs) markDelivered(a.id, m, via);
@@ -89,6 +94,7 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
       }
     } finally { busy = false; }
   });
+  stoppers.add(stop);
   log('opencode plugin loaded', `pid=${pid}`, directory);
 
   return {
@@ -131,3 +137,8 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     },
   };
 };
+
+// For tests: stop every inbox watcher this module started, so the process can
+// exit. A property rather than a second export, because OpenCode calls every
+// function a plugin module exports as a plugin.
+CrosstalkPlugin.stopAll = () => { for (const s of stoppers) s(); stoppers.clear(); };

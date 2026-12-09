@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+- **OpenCode:** quiet mail now rides along with the wake message that starts a session's first turn. Before this, a quiet message that was waiting when OpenCode had no session yet arrived as a separate prompt. Found in the live smoke test after the 0.7.1 restart.
+- `test/opencode-plugin.test.js` runs the plugin against a fake OpenCode SDK client: quiet mail never wakes an idle session and rides along with the next wake, both before the first session exists and after.
+
 ## 0.7.1
 - `list_agents`, `whoami` and the CLI show the **model** each session runs. Each value is read from what the harness itself records, not from the agent's self-report:
 
