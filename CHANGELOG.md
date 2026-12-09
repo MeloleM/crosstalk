@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.3
+- **Claude Code shows incoming crosstalk messages.** They now arrive in the shape Claude Code's own SendMessage uses (a single `<cross-session-message from-name="...">` block), so the VS Code panel shows a collapsible "Message from @sender: ..." row with the full message, like native peer messages. Before, it showed nothing for them. The text comes first, so it becomes the row's preview; crosstalk's ids and reply instructions follow inside the block. Message bodies can't open or close the block.
+
 ## 0.8.2
 - **OpenCode:** the TUI now switches to the session crosstalk created, so you see the conversation. The plugin client in OpenCode 1.19 has no `tui.selectSession`, so crosstalk falls back to the `tui.session.select` event, then to the server route. Verified live.
 

@@ -19,7 +19,9 @@ const attr = (v) => String(v).replace(/[\r\n"<>]/g, ' ');
  * inert look-alike ("‹crosstalk-…").
  */
 export function neutralize(text) {
-  return String(text).replace(/<(\/?\s*crosstalk-)/gi, '‹$1');
+  // crosstalk's own tags, and the tags Claude Code's interface reads as a
+  // message from another session (so a body can't open or close one).
+  return String(text).replace(/<(\/?\s*(?:crosstalk-|cross-session-message|agent-message))/gi, '‹$1');
 }
 
 function fmtSize(n) {
@@ -27,14 +29,41 @@ function fmtSize(n) {
 }
 
 export function render(msg) {
+  const p = parts(msg);
+  return [p.open, p.body, p.close, p.note].join('\n');
+}
+
+/**
+ * The same message, shaped the way Claude Code's own SendMessage delivers one:
+ * a single <cross-session-message from-name="..."> block with nothing after
+ * it. Claude Code's interface then shows it as a collapsible "Message from
+ * @name" row (it shows nothing for any other shape). The row's preview is the
+ * body's first line, so the text comes first; crosstalk's envelope (ids,
+ * thread, how to reply) follows it as a self-closing tag inside the block.
+ */
+export function renderForClaude(msg) {
+  const p = parts(msg);
+  const sender = msg.kind === 'event' ? 'crosstalk' : (msg.channel ? `${msg.from.name} in ${msg.channel}` : msg.from.name);
+  const name = [...String(sender).replace(/[\p{Cc}\p{Cf}"<>]/gu, '').trim()].slice(0, 64).join('').trim() || 'crosstalk';
+  return [
+    `<cross-session-message from-name="${name}">`,
+    p.body,
+    '',
+    p.open.replace(/>$/, ' />'),
+    p.note,
+    '</cross-session-message>',
+  ].join('\n');
+}
+
+function parts(msg) {
   const sent = new Date(msg.ts).toISOString();
   if (msg.kind === 'event') {
-    return [
-      `<crosstalk-event type="${attr(msg.event.type)}" agent="${attr(msg.event.agent)}" at="${sent}">`,
-      neutralize(msg.text),
-      '</crosstalk-event>',
-      '(Notification from crosstalk about a session you asked to watch. No reply needed.)',
-    ].join('\n');
+    return {
+      open: `<crosstalk-event type="${attr(msg.event.type)}" agent="${attr(msg.event.agent)}" at="${sent}">`,
+      body: neutralize(msg.text),
+      close: '</crosstalk-event>',
+      note: '(Notification from crosstalk about a session you asked to watch. No reply needed.)',
+    };
   }
   let body = neutralize(msg.text);
   if (body.length > MAX_INLINE) {
@@ -65,7 +94,7 @@ export function render(msg) {
   else if (expects === 'once') reply = ` The sender expects one reply: ${how}.`;
   else reply = ` To answer, call ${how}.`;
   if (msg.priority === 'quiet') reply += ' (Low priority: it arrived alongside your current work; finish what you are doing first.)';
-  return [`<crosstalk-message ${attrs.join(' ')}>`, body, '</crosstalk-message>', `(${origin}${reply})`].join('\n');
+  return { open: `<crosstalk-message ${attrs.join(' ')}>`, body, close: '</crosstalk-message>', note: `(${origin}${reply})` };
 }
 
 // ------------------------------------------------------------ keystrokes (fallback)
