@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.3
+- **Stable names.** A session that got a `-xxxx` suffix (because another session held `folder@harness` when it registered) takes the plain name back once it is free, and still answers to the suffixed name.
+- **Codex leftovers.** Threads from closed Codex windows stay registered under the shared app-server daemon, which keeps running. They are no longer addressable (before, a send to `folder@codex` could reach a closed window's thread), and after 30 idle minutes they are retired, which frees the name for the live thread.
+- **Models:** Claude Code's `<synthetic>` placeholder (written for interrupts and API errors) is no longer shown as a session's model.
+
 ## 0.7.2
 - **OpenCode:** quiet mail now rides along with the wake message that starts a session's first turn. Before this, a quiet message that was waiting when OpenCode had no session yet arrived as a separate prompt. Found in the live smoke test after the 0.7.1 restart.
 - `test/opencode-plugin.test.js` runs the plugin against a fake OpenCode SDK client: quiet mail never wakes an idle session and rides along with the next wake, both before the first session exists and after.

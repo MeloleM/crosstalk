@@ -284,6 +284,10 @@ One module per harness under `src/adapters/<id>.js`, default-exporting this obje
 
 **Provisional identities** stay, with three rules. Adoption transfers the provisional **name** as well as the note (today the real record registers first, loses the name race to its own provisional entry, and becomes `name-abcd`). The old id stays in `aliases` for 24 hours and `resolve` and inbox scans honour it, so a send that raced the hand-over is not stranded. Adoption happens only when the host process has exactly one provisional entry and one candidate session; on shared hosts (the Codex daemon, an OpenCode process with several sessions) it is skipped.
 
+**Names** are `<folder>@<short>`. A session that registers while another live session holds that name gets `-xxxx` (from its id). Once the plain name is free, its next refresh takes the name back and keeps the suffixed one in `aliases`, which `resolve` honours, so peers that learned either name still reach it. (Implemented in 0.7.3.)
+
+**Shared hosts (Codex).** Threads register under the app-server daemon's pid, which outlives the windows, so a closed window's thread still looks alive. `core.js:addressableAgents` counts the open TUI windows and treats only that many of the most recently active threads as live. A leftover thread can't be addressed or listed. Once it has been idle for 30 minutes it is retired (`forget`), which frees its name. Retiring requires the process scan to have seen the host pid, so a failed scan retires nothing. (Implemented in 0.7.3.)
+
 **Liveness has three states.**
 
 | State | Rule | Effect |

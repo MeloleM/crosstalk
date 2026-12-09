@@ -324,6 +324,9 @@ test('sessions report the model their harness recorded', async () => {
   fs.writeFileSync(t, '{"type":"assistant","message":{"model":"older-model"}}\n{"type":"assistant","message":{"model":"gemini-4-neon-medium"}}\n');
   assert.equal(lastModelIn(t), 'gemini-4-neon-medium', 'the latest turn wins');
   assert.equal(lastModelIn(path.join(process.env.CROSSTALK_HOME, 'missing.jsonl')), null);
+  const ts = path.join(process.env.CROSSTALK_HOME, 'transcript-synthetic.jsonl');
+  fs.writeFileSync(ts, '{"type":"assistant","message":{"model":"claude-opus-5-5"}}\n{"type":"assistant","message":{"model":"<synthetic>"}}\n');
+  assert.equal(lastModelIn(ts), 'claude-opus-5-5', 'placeholders like <synthetic> are not models');
   const agy = registry.register({ harness: 'antigravity', sessionId: 'feed0001-model-test', pid: alive, cwd: '/w/m', transcriptPath: t });
   assert.equal(modelOf(agy), 'gemini-4-neon-medium');
   const cx = registry.register({ harness: 'codex', sessionId: '01a2feed-model-test', pid: alive, cwd: '/w/m', model: 'gpt-6-luna (medium)' });

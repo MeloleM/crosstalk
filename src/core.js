@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { enqueue, claim, requeue, pending, newId, log, receipt, markDelivered, readSecret, deleteSecret } from './store.js';
-import { liveAgents, resolve, register, getAgent, moveAgentState, makeId } from './registry.js';
+import { liveAgents, resolve, register, getAgent, moveAgentState, makeId, forget } from './registry.js';
 import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
 import { harnessProcesses, isAlive, processName } from './proc.js';
@@ -101,22 +101,52 @@ function ago(ts) {
   return `${Math.round(s / 3600)}h ago`;
 }
 
-export function listAgents({ self, includeUnmanaged = false } = {}) {
-  const all = liveAgents().filter((a) => a.harness !== 'cli');
-  // A provisional identity (registered before a hook told us the real session
-  // id) is hidden once the real one exists for the same host process.
-  let agents = all.filter((a) => !a.provisional || !all.some((b) => !b.provisional && b.harness === a.harness && b.pid === a.pid));
-  // Harnesses whose sessions register under a shared background host (Codex's
-  // app-server daemon) keep closed windows' threads looking alive. At most one
-  // thread per open window can be live: keep the most recently active ones.
+const STALE_THREAD_MS = 30 * 60e3;
+
+/**
+ * The live sessions that can be addressed. Harnesses whose sessions register
+ * under a shared background host (Codex's app-server daemon) keep closed
+ * windows' threads looking alive. At most one thread per open window can be
+ * live, so only the most recently active ones count. A leftover thread idle
+ * for 30+ minutes is retired for good (which frees its name), but only when the
+ * process scan saw the host it is registered under, so a failed scan never
+ * retires anything.
+ */
+export function addressableAgents() {
+  const all = liveAgents();
+  const leftover = new Set();
+  let procs = null;
   for (const ad of ADAPTERS.filter((x) => x.sharedHost)) {
-    const threads = agents.filter((a) => a.harness === ad.id && !a.provisional);
+    const threads = all.filter((a) => a.harness === ad.id && !a.provisional);
     if (!threads.length) continue;
-    const windows = harnessProcesses().filter((p) => p.harness === ad.id && p.role === 'tui').length;
-    const keep = new Set(threads.sort((a, b) => (b.lastActiveAt || b.updatedAt || 0) - (a.lastActiveAt || a.updatedAt || 0))
-      .slice(0, windows).map((a) => a.id));
-    agents = agents.filter((a) => a.harness !== ad.id || a.provisional || keep.has(a.id));
+    procs = procs || harnessProcesses();
+    const windows = procs.filter((p) => p.harness === ad.id && p.role === 'tui').length;
+    const ranked = threads.sort((a, b) => (b.lastActiveAt || b.updatedAt || 0) - (a.lastActiveAt || a.updatedAt || 0));
+    for (const a of ranked.slice(windows)) {
+      leftover.add(a.id);
+      const idleFor = Date.now() - (a.lastActiveAt || a.updatedAt || 0);
+      if (idleFor > STALE_THREAD_MS && procs.some((p) => p.pid === a.pid)) {
+        log('retired leftover thread', a.id, a.name, `idle ${Math.round(idleFor / 60e3)}m`);
+        forget(a.id);
+      }
+    }
   }
+  return all.filter((a) => !leftover.has(a.id));
+}
+
+/**
+ * The sessions list_agents shows: the addressable ones, minus a provisional
+ * identity (registered before a hook told us the real session id) once the real
+ * one exists for the same host process. The provisional stays addressable in
+ * that window; mail to it follows the adoption.
+ */
+export function visibleAgents() {
+  const agents = addressableAgents();
+  return agents.filter((a) => !a.provisional || !agents.some((b) => !b.provisional && b.harness === a.harness && b.pid === a.pid));
+}
+
+export function listAgents({ self, includeUnmanaged = false } = {}) {
+  const agents = visibleAgents().filter((a) => a.harness !== 'cli');
   const rows = agents.map((a) => ({
     name: a.name,
     id: a.id,
@@ -251,7 +281,7 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
     let room;
     try { room = normalizeChannel(t); } catch (e) { return { ok: false, error: e.message }; }
     joinChannel(room, from.id); // posting to a room makes you a member
-    const live = new Map(liveAgents().map((a) => [a.id, a]));
+    const live = new Map(addressableAgents().map((a) => [a.id, a]));
     targets = channelMembers(room).filter((mid) => mid !== from.id && live.has(mid)).map((mid) => live.get(mid));
     msg.channel = room;
     msg.to = room;
@@ -261,8 +291,9 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
       return { ok: true, msgId: id, threadId: thread, hop, results: [], note: `Posted to ${room}, which has no other live members yet; it is in the room's history.` };
     }
   } else {
+    const addressable = addressableAgents(); // never a closed window's leftover thread
     for (const one of t.split(',').map((s) => s.trim()).filter(Boolean)) {
-      const r = resolve(one, { excludeId: from.id });
+      const r = resolve(one, { excludeId: from.id, agents: addressable });
       if (r.error) return { ok: false, error: r.error };
       if (!targets.some((x) => x.id === r.agent.id)) targets.push(r.agent);
     }
@@ -396,7 +427,7 @@ export async function pushPending(a, { minAgeMs = 0 } = {}) {
  */
 export function watchAgent({ self, target, on = 'idle' }) {
   if (!['idle', 'exit'].includes(on)) return { ok: false, error: 'on must be "idle" or "exit".' };
-  const r = resolve(target, { excludeId: self.id });
+  const r = resolve(target, { excludeId: self.id, agents: addressableAgents() });
   if (r.error) return { ok: false, error: r.error };
   const a = r.agent;
   const status = statusOf(a);
@@ -406,7 +437,7 @@ export function watchAgent({ self, target, on = 'idle' }) {
 
 /** The `channel` tool: join / leave / list / history. */
 export function channelAction({ self, action, name, limit = 20 }) {
-  const live = new Map(liveAgents().map((a) => [a.id, a]));
+  const live = new Map(visibleAgents().map((a) => [a.id, a]));
   const who = (ids) => ids.map((id) => live.get(id)?.name).filter(Boolean);
   if (action === 'list') {
     const rooms = listChannels();

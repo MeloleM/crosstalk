@@ -179,7 +179,16 @@ export function register(fields) {
     if (!prev.startedAt) merged.startedAt = fields.startedAt || now;
     if (!merged.name || (!fields.name && !prev.customName)) {
       const base = `${slug(folderName(merged.cwd || os.homedir()))}@${shortHarness(merged.harness)}`;
-      merged.name = prev.name && prev.name.startsWith(base) ? prev.name : uniqueName(base, id);
+      if (prev.name && prev.name.startsWith(`${base}-`)) {
+        // An automatic "-xxxx" suffix, given because another session held the
+        // plain name when this one registered (often a session that was about
+        // to go away). Take the plain name back once it is free, and keep
+        // answering to the suffixed one for peers that learned it.
+        if (uniqueName(base, id) === base) {
+          merged.name = base;
+          merged.aliases = [...new Set([...(prev.aliases || []), prev.name])].slice(-5);
+        } else merged.name = prev.name;
+      } else merged.name = prev.name === base ? base : uniqueName(base, id);
     }
     if (fields.receiver) merged.receiver = { ...(prev.receiver || {}), ...fields.receiver, stale: false };
     writeJsonAtomic(agentFile(id), merged);
@@ -201,9 +210,9 @@ export function rename(id, name) {
  * Resolve a user-supplied address to one live agent. Accepts an exact name,
  * an id, "name [ref]", a unique name prefix, or a session-id prefix.
  */
-export function resolve(target, { excludeId } = {}) {
+export function resolve(target, { excludeId, agents: among } = {}) {
   const t = String(target || '').trim();
-  const agents = liveAgents().filter((a) => a.id !== excludeId);
+  const agents = (among || liveAgents()).filter((a) => a.id !== excludeId);
   const ref = t.match(/^(.*?)\s*\[([^\]]+)\]$/);
   if (ref) {
     const hit = agents.find((a) => a.id === ref[2] || a.id.endsWith(ref[2]));
@@ -212,6 +221,9 @@ export function resolve(target, { excludeId } = {}) {
   const exact = agents.filter((a) => a.name === t || a.id === t);
   if (exact.length === 1) return { agent: exact[0] };
   if (exact.length > 1) return { error: `"${t}" matches several sessions: ${exact.map((a) => `${a.name} [${a.id}]`).join(', ')}` };
+  // A name the session answered to before it took back its plain name.
+  const aliased = agents.filter((a) => (a.aliases || []).includes(t));
+  if (aliased.length === 1) return { agent: aliased[0] };
   const lower = t.toLowerCase();
   const fuzzy = agents.filter((a) => a.name.toLowerCase().startsWith(lower) || String(a.sessionId).startsWith(t));
   if (fuzzy.length === 1) return { agent: fuzzy[0] };

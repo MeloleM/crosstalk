@@ -27,7 +27,9 @@ export function lastModelIn(file, { bytes = 262144 } = {}) {
     const buf = Buffer.alloc(len);
     fs.readSync(fd, buf, 0, len, st.size - len);
     fs.closeSync(fd);
-    const all = [...buf.toString('utf8').matchAll(/"model"\s*:\s*"([^"]{2,80})"/g)];
+    // Placeholders such as Claude Code's "<synthetic>" (written for interrupts
+    // and API errors, not by a model) don't name a model: skip them.
+    const all = [...buf.toString('utf8').matchAll(/"model"\s*:\s*"([^"<][^"]{1,79})"/g)];
     if (all.length) model = all[all.length - 1][1];
   } catch {}
   modelCache.set(file, { size: st.size, mtimeMs: st.mtimeMs, model });
