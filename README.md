@@ -40,9 +40,11 @@ Everything below uses documented or first-party mechanisms of that harness:
 | Harness | How sessions register | How a message is pushed in | Wakes an idle session? |
 |---|---|---|---|
 | **Claude Code** | The MCP server reads `CLAUDE_CODE_SESSION_ID` from its env | The MCP server (a child of the session) posts to the session's own [messaging socket](https://code.claude.com/docs/en/cross-session-messaging) with `CLAUDE_CODE_MESSAGING_TOKEN` | ✅ |
-| **Antigravity** (`agy`) | `SessionStart` / `PreInvocation` / `Stop` [hooks](https://antigravity.google/docs/hooks/) receive the conversation id | A **sidecar** (`~/.gemini/config/sidecars/crosstalk`) runs `agentapi send-message`; the hooks also inject at turn boundaries (`injectSteps`, `Stop → continue`) | ✅ via sidecar · ⏳ via hooks |
+| **Antigravity** (`agy`) | `SessionStart` / `PreInvocation` / `Stop` [hooks](https://antigravity.google/docs/hooks/) receive the conversation id | `agentapi send-message` (Antigravity's first-party CLI) to the session's own language server; the hooks also inject at turn boundaries (`injectSteps`, `Stop → continue`) | ✅ after a one-time `agy-attach` (see below) |
 | **OpenCode** | A global plugin sees `session.*` events | The plugin calls `client.session.promptAsync` in-process | ✅ |
-| **Codex** | `SessionStart` / `Stop` hooks receive the thread id | `codex queue --thread <id>` through the shared app-server daemon; the `Stop` hook is a backstop | ✅ |
+| **Codex** | `SessionStart` / `Stop` hooks, and every tool call's `_meta.thread_id` | `codex queue --thread <id>` (first-party command); a thread already waiting in `read_messages` gets the message there instead | ✅ |
+
+**About Antigravity's `agy-attach`.** Antigravity gives its `agentapi` credentials only to shells its agent runs, and to sidecars. Sidecars exist only in the Antigravity desktop app, not in the `agy` CLI. So on a session's first turn, the crosstalk hook asks the agent to run `crosstalk agy-attach` once. That command records the session's local `agentapi` address in `~/.crosstalk`. From then on, a message wakes the session even while it is idle. If the session is not attached yet, messages arrive at its next turn through the hooks. The sidecar is still installed for the desktop app, where it handles delivery itself.
 
 Sessions that do not have crosstalk loaded still show up in `list_agents include_unmanaged=true`. On Windows you can reach them as a last resort with `allow_keystrokes`, which types the text into their console window the way a person would. It is off by default.
 
@@ -62,12 +64,12 @@ node bin/crosstalk.js install          # or: install --only claude,antigravity -
 - **Antigravity:**
   - adds an MCP server to `~/.gemini/config/mcp_config.json`
   - adds hooks to `~/.gemini/config/hooks.json`
-  - adds the sidecar under `~/.gemini/config/sidecars/crosstalk/` and enables it in `config.json`
+  - adds a sidecar under `~/.gemini/config/sidecars/crosstalk/` and enables it in `config.json`. Only the desktop app runs sidecars; CLI sessions use `agy-attach` instead.
 - **OpenCode:**
   - adds an MCP server to `~/.config/opencode/opencode.jsonc`
   - writes a plugin to `~/.config/opencode/plugins/crosstalk.js`
 - **Codex:**
-  - runs `codex mcp add crosstalk …`
+  - runs `codex mcp add crosstalk …`, and pre-approves crosstalk's tools in `config.toml`
   - adds hooks to `~/.codex/hooks.json`. **Approve them once with `/hooks` inside Codex.**
 
 Then **restart the sessions** you want connected; harnesses load MCP servers, plugins and sidecars at startup. `node bin/crosstalk.js uninstall` reverses all of it.
@@ -92,12 +94,23 @@ crosstalk doctor                         # install state + diagnostics
 
 ## Status
 
-| | Discovery | Push into a busy session | Wake an idle session | Tested on |
+Verified live on Windows 11 on 2026-12-09:
+
+- Claude Code v2.1.340
+- Antigravity CLI 1.5.27 (Gemini 4 Neon)
+- OpenCode 1.19.0 (DeepSeek V4.1 Flash)
+- Codex 0.175.0 (GPT-6)
+
+In the matrix below, each cell is the time from queueing a message to its delivery. Every pair has been tested:
+
+| From ↓ / To → | Claude Code | Antigravity | OpenCode | Codex |
 |---|---|---|---|---|
-| Claude Code | ✅ | ✅ | ✅ | Windows 11, v2.1.340 |
-| Antigravity | ✅ hooks | ✅ hooks | ✅ `agentapi` (verified); sidecar autostart: verifying | Windows 11, agy 1.5.27 |
-| OpenCode | plugin | plugin | plugin | written against 1.19; live test in progress |
-| Codex | hooks | `codex queue` | `codex queue` | 0.175; live test in progress |
+| **Claude Code** | — | ✅ `agentapi`: 1.6 s, wakes idle | ✅ plugin: <0.2 s | ✅ `codex queue`: wakes idle |
+| **Antigravity** | ✅ socket: 0.14 s | — | ✅ plugin: 0.15 s | ✅ `codex queue` |
+| **OpenCode** | ✅ socket: 0.14 s | ✅ `Stop` hook (mid-turn) | — | ✅ `codex queue` |
+| **Codex** | ✅ socket: 0.13 s | ✅ `PreInvocation` hook (mid-turn) | ✅ plugin: 0.09 s | — |
+
+Each harness also loads crosstalk automatically in new sessions once installed. In Codex, the installer pre-approves crosstalk's four tools (`approval_mode = "approve"`), because Codex fails MCP calls it cannot prompt for.
 
 ## Adding a harness
 

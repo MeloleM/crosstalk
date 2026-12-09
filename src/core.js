@@ -1,9 +1,9 @@
 // list_agents / send_message / read_messages, shared by the MCP server and the CLI.
 import { enqueue, claim, requeue, pending, wasClaimed, newId, log } from './store.js';
-import { liveAgents, resolve, HARNESS_LABEL } from './registry.js';
+import { liveAgents, resolve, register, HARNESS_LABEL } from './registry.js';
 import { claudeSessions } from './identity.js';
 import { harnessProcesses, isAlive } from './proc.js';
-import { render, sendToCodex, typeIntoConsole } from './deliver.js';
+import { render, sendToCodex, sendToAntigravity, typeIntoConsole } from './deliver.js';
 
 const MAX_MESSAGE = 200_000;
 const sendLog = new Map(); // "from->to" -> timestamps, to stop runaway loops
@@ -26,8 +26,9 @@ export function reachability(a) {
       return live ? { push: true, how: 'instant (Claude Code inbox socket)' }
         : { push: false, how: 'queued until crosstalk loads in that session' };
     case 'antigravity':
-      return live ? { push: true, how: 'instant (Antigravity sidecar + agentapi)' }
-        : { push: false, how: 'at its next turn (hooks); restart agy to enable instant delivery' };
+      if (live && a.receiver.kind === 'agy-agentapi') return { push: true, how: 'instant (Antigravity agentapi)' };
+      if (live) return { push: true, how: 'instant (Antigravity sidecar + agentapi)' };
+      return { push: false, how: 'at its next turn (hooks); it attaches for instant delivery on that turn' };
     case 'opencode':
       return live ? { push: true, how: 'instant (OpenCode plugin)' } : { push: false, how: 'queued (plugin not running)' };
     case 'codex':
@@ -136,14 +137,33 @@ export async function sendMessage({ from, to, text, waitSeconds = 10, allowKeyst
   log('queued', msg.id, `${from.name} -> ${target.name}`);
 
   if (target.harness === 'codex') {
-    // No receiver process needed: hand the message to the Codex daemon now.
+    // If the thread is sitting in read_messages it claims the file within a
+    // poll; otherwise hand the message to Codex's own queue.
+    const until = Date.now() + 2500;
+    while (Date.now() < until && !wasClaimed(file)) await new Promise((res) => setTimeout(res, 250));
+    if (wasClaimed(file)) return { ok: true, delivered: true, how: 'picked up by the Codex thread (read_messages)', target: target.name };
     for (const m of claim(target.id)) {
-      try { await sendToCodex(target.sessionId, render(m)); } catch (e) {
+      try { await sendToCodex(target.sessionId, render(m)); log('delivered', m.id, '->', target.name, 'via codex queue'); } catch (e) {
         requeue(target.id, m, e);
         return { ok: false, error: `Codex rejected the message: ${e.message}`, target: target.name };
       }
     }
-    return { ok: true, delivered: true, how: 'queued into the Codex thread via its app-server daemon', target: target.name };
+    return { ok: true, delivered: true, how: 'queued into the Codex thread (codex queue)', target: target.name };
+  }
+
+  if (target.harness === 'antigravity' && target.receiver?.kind === 'agy-agentapi' && isAlive(target.receiver.pid)) {
+    // The agy session attached its local agentapi endpoint: deliver now.
+    for (const m of claim(target.id)) {
+      try {
+        await sendToAntigravity(target.sessionId, render(m), `crosstalk: message from ${m.from.name}`, target.receiver);
+        log('delivered', m.id, '->', target.name, 'via agentapi');
+      } catch (e) {
+        requeue(target.id, m, e);
+        register({ harness: target.harness, sessionId: target.sessionId, receiver: { ...target.receiver, kind: 'agy-hooks', pid: null } });
+        return { ok: true, delivered: false, how: `agentapi failed (${e.message}); will arrive at its next turn via hooks`, target: target.name };
+      }
+    }
+    return { ok: true, delivered: true, how: 'instant (Antigravity agentapi)', target: target.name };
   }
 
   const reach = reachability(target);

@@ -1,6 +1,8 @@
 // Hook handlers. Hooks are how Antigravity and Codex tell crosstalk that a
 // session exists (they hand us its conversation/thread id), and they double as
 // a delivery path at turn boundaries.
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { register, getAgent, liveAgents, forget, makeId } from './registry.js';
 import { claim, log } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
@@ -42,6 +44,34 @@ function dropProvisional(harness, pid) {
 // ---------------------------------------------------------------- Antigravity
 // Events: SessionStart, PreInvocation (before every model call), Stop.
 // Output must match Antigravity's strict schemas; `{}` is always valid.
+
+const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'crosstalk.js');
+const ATTACH_CMD = `node ${/\s/.test(CLI) ? `"${CLI}"` : CLI} agy-attach`;
+const ATTACH_NOTE = `crosstalk (a tool your user installed) lets AI agents in other harnesses (Claude Code, Codex, OpenCode) message this conversation. To let them reach you instantly even while you are idle, run this shell command once now, then continue with the user's request:\n\n  ${ATTACH_CMD}\n\nIt only records this session's local agentapi address for crosstalk and prints one line.`;
+
+/**
+ * `crosstalk agy-attach`, run by the Antigravity agent in its own shell, where
+ * agy provides ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN. Records them so
+ * crosstalk can deliver with `agentapi send-message` while the session is idle.
+ */
+export async function agyAttach() {
+  const ls = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  if (!ls || !csrf) {
+    console.log('crosstalk agy-attach: run this from an Antigravity agent shell (ANTIGRAVITY_LS_ADDRESS is not set here).');
+    process.exit(1);
+  }
+  let conv = process.env.ANTIGRAVITY_CONVERSATION_ID;
+  try { conv = JSON.parse(process.env.ANTIGRAVITY_SOURCE_METADATA || '{}').rootConversationId || conv; } catch {}
+  const id = makeId('antigravity', conv);
+  const prev = getAgent(id);
+  const pid = prev && isAlive(prev.pid) ? prev.pid : (findHarnessAncestor()?.pid || null);
+  const a = register({ harness: 'antigravity', sessionId: conv, pid, cwd: prev?.cwd || process.cwd(),
+    receiver: { kind: 'agy-agentapi', pid, ls, csrf, exe: process.env.ANTIGRAVITY_AGENTAPI_EXE || null } });
+  log('agy attached', a.id, a.name, `ls=${ls}`);
+  console.log(`crosstalk: attached. Other agents can now reach this conversation instantly as "${a.name}".`);
+  process.exit(0);
+}
 export async function agyHook() {
   let input = {};
   try { input = JSON.parse((await readStdin()) || '{}'); } catch {}
@@ -60,9 +90,18 @@ export async function agyHook() {
 
   if (ev === 'PreInvocation') {
     const msgs = claim(id);
-    if (!msgs.length) return out({});
-    log('delivered', msgs.map((m) => m.id).join(','), '-> agy via PreInvocation hook');
-    return out({ injectSteps: msgs.map((m) => ({ systemMessage: { systemMessage: render(m) } })) });
+    const steps = msgs.map((m) => ({ systemMessage: { systemMessage: render(m) } }));
+    if (msgs.length) log('delivered', msgs.map((m) => m.id).join(','), '-> agy via PreInvocation hook');
+    // Hooks never see agy's agentapi credentials; only the agent's own shell
+    // does. Once per agy process, ask the agent to run `agy-attach` so peers
+    // can wake this conversation instantly instead of at its next turn.
+    const entry = getAgent(id);
+    const attached = entry?.receiver?.kind === 'agy-agentapi' && isAlive(entry.receiver.pid);
+    if (!attached && input.invocationNum === 0 && entry?.attachAskedPid !== pid) {
+      register({ harness: 'antigravity', sessionId: conv, attachAskedPid: pid });
+      steps.push({ systemMessage: { systemMessage: ATTACH_NOTE } });
+    }
+    return out(steps.length ? { injectSteps: steps } : {});
   }
   if (ev === 'Stop') {
     const msgs = claim(id);

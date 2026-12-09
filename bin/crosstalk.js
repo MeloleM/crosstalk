@@ -2,7 +2,7 @@
 // crosstalk: ListAgents + SendMessage across coding-agent harnesses.
 import os from 'node:os';
 import { runMcpServer } from '../src/mcp.js';
-import { agyHook, codexHook } from '../src/hooks.js';
+import { agyHook, codexHook, agyAttach } from '../src/hooks.js';
 import { runAgySidecar } from '../src/sidecar.js';
 import { install, uninstall, installedState } from '../src/install.js';
 import { listAgents, formatList, sendMessage } from '../src/core.js';
@@ -24,6 +24,8 @@ const HELP = `crosstalk — message AI coding-agent sessions across harnesses
   crosstalk poke <pid> <message>   type a message into a console window (Windows fallback)
   crosstalk doctor                 show install state and diagnostics
 
+  crosstalk agy-attach             (run inside an Antigravity agent shell) enable instant delivery
+
   internal: mcp | hook agy|codex | agy-sidecar
 State lives in ${HOME}.`;
 
@@ -35,6 +37,7 @@ async function main() {
       if (rest[0] === 'codex') return codexHook();
       throw new Error(`unknown hook target ${rest[0]}`);
     case 'agy-sidecar': return runAgySidecar();
+    case 'agy-attach': return agyAttach();
     case 'install': return install({ only: opt('only')?.split(','), dry: flag('dry-run') });
     case 'uninstall': return uninstall({ only: opt('only')?.split(',') });
     case 'list': case 'ls':

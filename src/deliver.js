@@ -59,15 +59,20 @@ export function agentapiAvailable() {
   return Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
 }
 
-function agentapiCommand(args) {
-  const exe = process.env.ANTIGRAVITY_AGENTAPI_EXE;
+function agentapiCommand(args, exe = process.env.ANTIGRAVITY_AGENTAPI_EXE) {
   return exe ? { file: exe, args: ['agentapi', ...args] } : { file: 'agentapi', args };
 }
 
-export function agentapi(args, { timeoutMs = 20000 } = {}) {
+/**
+ * Run `agentapi`. `creds` ({ ls, csrf, exe }) points it at a specific agy
+ * session's language server; without it the caller's own environment is used
+ * (the case inside a sidecar or the agent's shell).
+ */
+export function agentapi(args, { timeoutMs = 20000, creds } = {}) {
   return new Promise((resolve, reject) => {
-    const { file, args: full } = agentapiCommand(args);
-    const child = spawn(file, full, { windowsHide: true, shell: false });
+    const { file, args: full } = agentapiCommand(args, creds?.exe || process.env.ANTIGRAVITY_AGENTAPI_EXE);
+    const env = creds ? { ...process.env, ANTIGRAVITY_LS_ADDRESS: creds.ls, ANTIGRAVITY_CSRF_TOKEN: creds.csrf } : process.env;
+    const child = spawn(file, full, { windowsHide: true, shell: false, env });
     let out = '';
     let err = '';
     const timer = setTimeout(() => { child.kill(); reject(new Error('agentapi timed out')); }, timeoutMs);
@@ -85,11 +90,11 @@ export function agentapi(args, { timeoutMs = 20000 } = {}) {
   });
 }
 
-export function sendToAntigravity(conversationId, text, title) {
+export function sendToAntigravity(conversationId, text, title, creds) {
   const args = ['send-message'];
   if (title) args.push(`--title=${title.replace(/[\r\n]+/g, ' ').slice(0, 80)}`);
   args.push(conversationId, text);
-  return agentapi(args);
+  return agentapi(args, { creds });
 }
 
 // ------------------------------------------------------------ Codex

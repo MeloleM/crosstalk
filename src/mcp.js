@@ -1,7 +1,7 @@
 // Minimal, dependency-free MCP server over stdio (newline-delimited JSON-RPC 2.0).
 // Every harness loads this same server; it works out which session it is in.
 import readline from 'node:readline';
-import { register, forget, rename, makeId } from './registry.js';
+import { register, forget, rename, makeId, getAgent } from './registry.js';
 import { detectSelf } from './identity.js';
 import { listAgents, formatList, sendMessage, readMessages, reachability } from './core.js';
 import { claim, requeue, watchInboxes, log } from './store.js';
@@ -52,7 +52,21 @@ const TOOLS = [
 
 let self = null; // registry entry for the session this server serves
 
-function ensureSelf() {
+/** Codex sends the calling thread in every tool call's _meta. */
+function codexThreadFrom(meta) {
+  const t = meta && (meta['x-codex-turn-metadata']?.thread_id || meta.threadId);
+  return t ? { thread: t, cwd: Object.keys(meta['x-codex-turn-metadata']?.workspaces || {})[0] } : null;
+}
+
+function ensureSelf(meta) {
+  const codex = codexThreadFrom(meta);
+  if (codex) {
+    const existing = getAgent(makeId('codex', codex.thread));
+    if (existing) { self = existing; return self; }
+    const d = detectSelf();
+    self = register({ harness: 'codex', sessionId: codex.thread, pid: d.pid, cwd: codex.cwd || d.cwd, lastActiveAt: Date.now() });
+    return self;
+  }
   const d = detectSelf();
   if (d.harness === 'claude') {
     const receiver = process.env.CLAUDE_CODE_MESSAGING_SOCKET
@@ -91,8 +105,8 @@ function startClaudeReceiver() {
 }
 
 // ---------------------------------------------------------------- tools
-async function callTool(name, args = {}) {
-  const me = ensureSelf();
+async function callTool(name, args = {}, meta) {
+  const me = ensureSelf(meta);
   switch (name) {
     case 'list_agents':
       return formatList(listAgents({ self: me, includeUnmanaged: !!args.include_unmanaged }), me);
@@ -139,9 +153,8 @@ async function handle(req) {
       case 'ping': result = {}; break;
       case 'tools/list': result = { tools: TOOLS }; break;
       case 'tools/call': {
-        if (params?._meta) log('tools/call _meta', params._meta);
         try {
-          const text = await callTool(params?.name, params?.arguments || {});
+          const text = await callTool(params?.name, params?.arguments || {}, params?._meta);
           result = { content: [{ type: 'text', text }] };
         } catch (e) {
           result = { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
