@@ -1,6 +1,6 @@
 {
   "name": "crosstalk",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "list_agents + send_message across coding-agent harnesses: talk to your Antigravity (Gemini), OpenCode and Codex sessions, and other Claude Code sessions, as peers.",
   "author": { "name": "MeloleM", "url": "https://github.com/MeloleM" },
   "homepage": "https://github.com/MeloleM/crosstalk",
