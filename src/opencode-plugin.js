@@ -2,9 +2,9 @@
 // messages with the in-process SDK client (session.promptAsync), which starts a
 // turn in an idle session or queues behind a running one.
 // Installed as ~/.config/opencode/plugins/crosstalk.js, which re-exports this.
-import { register, liveAgents, forget, makeId, getAgent } from './registry.js';
+import { register, liveAgents, forget, makeId, getAgent, adoptProvisional } from './registry.js';
 import { fireWatchers } from './threads.js';
-import { claim, requeue, watchInboxes, log } from './store.js';
+import { claim, requeue, enqueue, watchInboxes, log } from './store.js';
 import { render } from './deliver.js';
 
 export const CrosstalkPlugin = async ({ client, directory }) => {
@@ -27,10 +27,37 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     const info = await lookup(id);
     Object.assign(info, fields);
     if (info.parentID) return; // subagent sessions are not separately addressable
-    register({
+    const entry = register({
       harness: 'opencode', sessionId: id, pid, cwd: info.directory || directory, title: info.title,
       status: info.status, lastActiveAt: Date.now(), receiver: { kind: 'opencode-plugin', pid },
     });
+    adoptProvisional('opencode', pid, entry.id); // hand over anything queued before the first session
+  }
+
+  // Until the TUI has a session there is no session id to prompt, so register a
+  // provisional identity right away; messages to it go through the TUI's own
+  // prompt box (tui.appendPrompt + submitPrompt), which creates the session.
+  register({
+    id: makeId('opencode', `pid${pid}`), harness: 'opencode', sessionId: `pid${pid}`, pid, cwd: directory,
+    status: 'idle', provisional: true, receiver: { kind: 'opencode-plugin', pid },
+  });
+
+  async function deliver(a, m) {
+    const text = render(m);
+    if (a.provisional) {
+      const r1 = await client.tui.appendPrompt({ body: { text } });
+      if (r1 && r1.error) throw new Error(JSON.stringify(r1.error));
+      const r2 = await client.tui.submitPrompt();
+      if (r2 && r2.error) throw new Error(JSON.stringify(r2.error));
+      return 'opencode tui prompt';
+    }
+    const res = await client.session.promptAsync({
+      path: { id: a.sessionId },
+      query: a.cwd ? { directory: a.cwd } : undefined,
+      body: { parts: [{ type: 'text', text }] },
+    });
+    if (res && res.error) throw new Error(JSON.stringify(res.error));
+    return 'opencode promptAsync';
   }
 
   let busy = false;
@@ -39,18 +66,18 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     busy = true;
     try {
       for (const a of liveAgents().filter((x) => x.harness === 'opencode' && x.pid === pid)) {
-        for (const m of claim(a.id)) {
+        // Before the first session exists, submit one message at a time: that
+        // first submission creates the session, and the rest then go through
+        // session.promptAsync once it is adopted (no racing TUI submissions).
+        const msgs = claim(a.id, a.provisional ? { limit: 1 } : undefined);
+        for (let i = 0; i < msgs.length; i++) {
           try {
-            const res = await client.session.promptAsync({
-              path: { id: a.sessionId },
-              query: a.cwd ? { directory: a.cwd } : undefined,
-              body: { parts: [{ type: 'text', text: render(m) }] },
-            });
-            if (res && res.error) throw new Error(JSON.stringify(res.error));
-            log('delivered', m.id, '->', a.name, 'via opencode promptAsync');
+            log('delivered', msgs[i].id, '->', a.name, 'via', await deliver(a, msgs[i]));
           } catch (e) {
-            log('opencode delivery failed', m.id, e.message);
-            requeue(a.id, m, e);
+            log('opencode delivery failed', msgs[i].id, e.message);
+            requeue(a.id, msgs[i], e);
+            for (const rest of msgs.slice(i + 1)) enqueue(a.id, rest); // never drop the rest of a batch
+            break;
           }
         }
       }

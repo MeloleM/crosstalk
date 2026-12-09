@@ -58,6 +58,15 @@ export function addWatcher(targetId, watcher, on = 'idle') {
   return id;
 }
 
+/** Move pending watchers from one agent id to another (provisional -> real session). */
+export function moveWatchers(fromId, toId) {
+  const from = watchDir(fromId);
+  let files = [];
+  try { files = fs.readdirSync(from).filter((f) => f.endsWith('.json')); } catch { return; }
+  fs.mkdirSync(watchDir(toId), { recursive: true, mode: 0o700 });
+  for (const f of files) { try { fs.renameSync(path.join(from, f), path.join(watchDir(toId), f)); } catch {} }
+}
+
 export function hasWatchers(targetId) {
   try { return fs.readdirSync(watchDir(targetId)).some((f) => f.endsWith('.json')); } catch { return false; }
 }

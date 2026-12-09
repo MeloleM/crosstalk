@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock } from './store.js';
 import { isAlive } from './proc.js';
-import { fireWatchers } from './threads.js';
+import { fireWatchers, moveWatchers } from './threads.js';
 
 export const HARNESS_LABEL = {
   claude: 'Claude Code',
@@ -57,6 +57,38 @@ export function forget(id) {
       if (Date.now() - fs.statSync(p).mtimeMs > 24 * 3600e3) fs.unlinkSync(p);
     }
   } catch {}
+}
+
+/**
+ * A session registers a provisional identity while it starts up (before the
+ * harness has told us its real session id). Once the real session registers,
+ * hand over everything queued for the provisional one (messages and watchers)
+ * and retire it, without firing exit notifications.
+ */
+export function adoptProvisional(harness, pid, realId) {
+  for (const a of liveAgents()) {
+    if (!a.provisional || a.harness !== harness || a.pid !== pid || a.id === realId) continue;
+    const from = inboxDir(a.id);
+    const to = inboxDir(realId);
+    try {
+      const files = fs.readdirSync(from).filter((f) => f.endsWith('.json'));
+      if (files.length) fs.mkdirSync(to, { recursive: true, mode: 0o700 });
+      for (const f of files) { try { fs.renameSync(path.join(from, f), path.join(to, f)); } catch {} }
+      if (files.length) log('adopted', files.length, 'queued message(s)', a.id, '->', realId);
+    } catch {}
+    moveWatchers(a.id, realId);
+    // Keep a name or role note the agent set while it was still provisional.
+    const real = getAgent(realId);
+    if (real && ((a.customName && !real.customName) || (a.note && !real.note))) {
+      const keep = {};
+      if (a.note && !real.note) keep.note = a.note;
+      if (a.customName && !real.customName && !liveAgents().some((x) => x.id !== a.id && x.id !== realId && x.name === a.name)) {
+        Object.assign(keep, { name: a.name, customName: true });
+      }
+      register({ harness: real.harness, sessionId: real.sessionId, ...keep });
+    }
+    try { fs.unlinkSync(agentFile(a.id)); } catch {}
+  }
 }
 
 function uniqueName(base, id) {

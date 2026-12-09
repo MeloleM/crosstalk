@@ -54,6 +54,18 @@ Everything below uses documented or first-party mechanisms of that harness:
 
 **About Antigravity's `agy-attach`.** Antigravity gives its `agentapi` credentials only to shells its agent runs, and to sidecars. Sidecars exist only in the Antigravity desktop app, not in the `agy` CLI. So on a session's first turn, the crosstalk hook asks the agent to run `crosstalk agy-attach` once. That command records the session's local `agentapi` address in `~/.crosstalk`. From then on, a message wakes the session even while it is idle. If the session is not attached yet, messages arrive at its next turn through the hooks. The sidecar is still installed for the desktop app, where it handles delivery itself.
 
+**Sessions that just started.** A session is reachable from the moment it opens, without waiting for its first prompt:
+
+- **Antigravity:** its crosstalk MCP server registers as soon as `agy` starts. A resumed chat (`--conversation`/`-r`) registers under its real id right away; anything else gets a provisional id until its first hook reports the conversation. Mail and watchers queued in the meantime are handed over then.
+- **OpenCode:** the plugin registers a provisional id at load, and delivers through the TUI's own prompt box until a session exists.
+
+**The Antigravity doorbell (Windows).** An idle `agy` session that hasn't run `agy-attach` yet only reads its inbox when a turn starts. In that case crosstalk types one fixed line, `crosstalk: read mail`, into its window. The `PreInvocation` hook then injects the real message. The doorbell has these safeguards:
+
+- The line has no `y` or `n`, so it can't answer a confirmation prompt.
+- It rings only when the session is idle, only in the `agy` CLI, and at most once a minute.
+- Once the agent attaches, delivery goes through `agentapi` and no doorbell is needed.
+- Set `CROSSTALK_DOORBELL=0` to turn it off.
+
 Sessions that do not have crosstalk loaded still show up in `list_agents include_unmanaged=true`. On Windows you can reach them as a last resort with `allow_keystrokes`, which types the text into their console window the way a person would. It is off by default.
 
 ## Install

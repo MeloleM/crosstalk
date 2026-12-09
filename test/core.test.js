@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.CROSSTALK_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'crosstalk-test-'));
+process.env.CROSSTALK_DOORBELL = '0'; // never type into a real console from tests
 const store = await import('../src/store.js');
 const registry = await import('../src/registry.js');
 const { render } = await import('../src/deliver.js');
@@ -162,4 +163,17 @@ test('a session that ends fires its exit watchers', async () => {
   registry.forget(peerA.id);
   const [evt] = await readMessages(me.id);
   assert.equal(evt.event.type, 'agent-exit');
+});
+
+test('messages and watchers queued for a provisional session move to the real one', async () => {
+  const prov = registry.register({ id: registry.makeId('antigravity', 'pid4242'), harness: 'antigravity', sessionId: 'pid4242', pid: alive, cwd: '/w/gamma', provisional: true });
+  await sendMessage({ from: me, to: prov.name, text: 'early bird', waitSeconds: 0 });
+  watchAgent({ self: me, target: prov.name, on: 'exit' });
+  const real = registry.register({ harness: 'antigravity', sessionId: 'abcdef12-real', pid: alive, cwd: '/w/gamma' });
+  registry.adoptProvisional('antigravity', alive, real.id);
+  assert.equal(registry.getAgent(prov.id), null, 'provisional entry retired');
+  assert.equal((await readMessages(me.id)).length, 0, 'retiring it did not fire exit watchers');
+  const [m] = await readMessages(real.id);
+  assert.equal(m.text, 'early bird');
+  assert.equal(threads.hasWatchers(real.id), true, 'watchers moved too');
 });

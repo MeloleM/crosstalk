@@ -3,7 +3,7 @@
 // a delivery path at turn boundaries.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { register, getAgent, liveAgents, forget, makeId } from './registry.js';
+import { register, getAgent, forget, makeId, adoptProvisional } from './registry.js';
 import { fireWatchers } from './threads.js';
 import { claim, log } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
@@ -40,9 +40,6 @@ function hostPid(harness, id) {
   return anc && anc.harness === harness ? anc.pid : process.ppid;
 }
 
-function dropProvisional(harness, pid) {
-  for (const a of liveAgents()) if (a.provisional && a.harness === harness && a.pid === pid) forget(a.id);
-}
 
 // ---------------------------------------------------------------- Antigravity
 // Events: SessionStart, PreInvocation (before every model call), Stop.
@@ -93,7 +90,7 @@ export async function agyHook() {
   const cwd = input.cwd || (input.workspacePaths || [])[0];
   register({ harness: 'antigravity', sessionId: conv, pid, cwd, status: ev === 'Stop' ? 'idle' : 'busy',
     lastActiveAt: Date.now(), transcriptPath: input.transcriptPath });
-  dropProvisional('antigravity', pid);
+  adoptProvisional('antigravity', pid, id);
 
   if (ev === 'PreInvocation') {
     const msgs = claim(id);
@@ -142,7 +139,7 @@ export async function codexHook() {
   const pid = hostPid('codex', id);
   register({ harness: 'codex', sessionId: thread, pid, cwd: input.cwd, status: ev === 'Stop' ? 'idle' : 'busy',
     lastActiveAt: Date.now(), transcriptPath: input.transcript_path });
-  dropProvisional('codex', pid);
+  adoptProvisional('codex', pid, id);
 
   if (ev === 'Stop') {
     // Normally `codex queue` delivers instantly; this catches anything left over.

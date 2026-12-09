@@ -3,14 +3,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { enqueue, claim, requeue, pending, wasClaimed, newId, log } from './store.js';
-import { liveAgents, resolve, register, HARNESS_LABEL } from './registry.js';
+import { liveAgents, resolve, register, getAgent, HARNESS_LABEL } from './registry.js';
 import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
 import { claudeSessions } from './identity.js';
-import { harnessProcesses, isAlive } from './proc.js';
+import { harnessProcesses, isAlive, processName } from './proc.js';
 import { render, sendToCodex, sendToAntigravity, typeIntoConsole } from './deliver.js';
 
 const MAX_MESSAGE = 200_000;
+// The doorbell is typed into an agy window as if by the user, so it must be
+// harmless whatever that window is showing: no "y" or "n" (agy's approve/reject
+// keys on confirmation prompts), short, and self-explanatory.
+const DOORBELL = 'crosstalk: read mail';
+const doorbellEnabled = () => process.platform === 'win32' && process.env.CROSSTALK_DOORBELL !== '0';
+
+/** Only ring an agy CLI window (the desktop app has no console) that is known to be idle and has no push path. */
+function canRingDoorbell(a) {
+  if (!doorbellEnabled() || a.status !== 'idle' || !isAlive(a.pid)) return false;
+  if (a.receiver && a.receiver.pid && isAlive(a.receiver.pid) && ['agy-agentapi', 'agy-sidecar'].includes(a.receiver.kind)) return false;
+  return /^agy(\.exe)?$/i.test(processName(a.pid));
+}
 const sendLog = new Map(); // "from->to" -> timestamps, to stop runaway loops
 
 function rateLimited(fromId, toId) {
@@ -54,6 +66,7 @@ export function reachability(a) {
     case 'antigravity':
       if (live && a.receiver.kind === 'agy-agentapi') return { push: true, how: 'instant (Antigravity agentapi)' };
       if (live) return { push: true, how: 'instant (Antigravity sidecar + agentapi)' };
+      if (doorbellEnabled() && a.status === 'idle') return { push: true, how: 'doorbell (types "crosstalk: read mail" into its window to start a turn), then hooks' };
       return { push: false, how: 'at its next turn (hooks); it attaches for instant delivery on that turn' };
     case 'opencode':
       return live ? { push: true, how: 'instant (OpenCode plugin)' } : { push: false, how: 'queued (plugin not running)' };
@@ -244,6 +257,36 @@ async function deliverTo(target, msg, waitSeconds) {
       return { ok: true, delivered: false, how: `agentapi failed (${err.message}); will arrive at its next turn via hooks`, target: target.name };
     }
     return { ok: true, delivered: true, how: 'instant (Antigravity agentapi)', target: target.name };
+  }
+
+  if (target.harness === 'antigravity' && canRingDoorbell(target)) {
+    // An idle agy session with no push path only reads its inbox when a turn
+    // starts. Ring its doorbell: type one fixed line into its window so a turn
+    // starts; the PreInvocation hook then injects the real message (and asks
+    // the agent to attach for instant delivery next time).
+    const settle = Date.now() + 1500; // a hook already running may claim it first
+    while (Date.now() < settle && !wasClaimed(file)) await new Promise((res) => setTimeout(res, 250));
+    // Decide on fresh state (the snapshot may be stale, or the provisional
+    // identity may have been adopted meanwhile), and record the ring BEFORE
+    // typing so two concurrent senders can't both ring.
+    const fresh = getAgent(target.id);
+    let rang = false;
+    if (!wasClaimed(file) && fresh && canRingDoorbell(fresh) && !(fresh.doorbellAt && Date.now() - fresh.doorbellAt < 60000)) {
+      register({ harness: fresh.harness, sessionId: fresh.sessionId, doorbellAt: Date.now() });
+      rang = true;
+      try {
+        await typeIntoConsole(fresh.pid, DOORBELL);
+        log('doorbell', fresh.name, `pid=${fresh.pid}`, msg.id);
+      } catch (e) { log('doorbell failed', fresh.name, e.message); }
+    }
+    if (!rang && !wasClaimed(file)) {
+      return { ok: true, delivered: false, how: 'queued; arrives at its next turn (hooks)', target: target.name };
+    }
+    const until = Date.now() + Math.max(5, Math.min(60, waitSeconds)) * 1000;
+    while (Date.now() < until && !wasClaimed(file)) await new Promise((res) => setTimeout(res, 250));
+    return wasClaimed(file)
+      ? { ok: true, delivered: true, how: 'doorbell rang its window; delivered by the PreInvocation hook', target: target.name }
+      : { ok: true, delivered: false, how: 'doorbell rang its window; waiting for its turn to start', target: target.name };
   }
 
   const reach = reachability(target);

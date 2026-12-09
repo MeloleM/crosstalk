@@ -1,7 +1,8 @@
 // Minimal, dependency-free MCP server over stdio (newline-delimited JSON-RPC 2.0).
 // Every harness loads this same server; it works out which session it is in.
 import readline from 'node:readline';
-import { register, forget, rename, makeId, getAgent } from './registry.js';
+import { register, forget, rename, makeId, getAgent, liveAgents, adoptProvisional } from './registry.js';
+import { findHarnessAncestor, commandLineOf } from './proc.js';
 import { detectSelf, claudeSessionById } from './identity.js';
 import { listAgents, formatList, sendMessage, readMessages, reachability, watchAgent, channelAction } from './core.js';
 import { claim, requeue, watchInboxes, log } from './store.js';
@@ -139,6 +140,37 @@ function startClaudeReceiver() {
   poll.unref?.();
 }
 
+// ---------------------------------------------------------------- Antigravity startup
+// agy starts its MCP servers when the window opens, long before the first turn
+// fires a hook. Register right away so a freshly (re)started session is already
+// listed and addressable: under its real conversation id when agy was started
+// with --conversation/-r (a resumed chat), else provisionally until the first
+// hook reports the conversation. Messages queued meanwhile are handed over then.
+let earlyTimer = null;
+let earlyDone = false;
+function runEarlyRegistration() {
+  if (earlyDone) return;
+  earlyDone = true;
+  clearTimeout(earlyTimer);
+  try { registerAntigravityEarly(); } catch (e) { log('early register failed', e.message); }
+}
+
+function registerAntigravityEarly() {
+  const host = findHarnessAncestor();
+  if (!host || host.harness !== 'antigravity') return;
+  const cmd = commandLineOf(host.pid);
+  const m = cmd.match(/(?:--conversation|--resume|\s-r)[=\s]+"?([0-9a-f]{8}-[0-9a-f-]{27,})"?/i);
+  const base = { harness: 'antigravity', pid: host.pid, cwd: process.cwd(), status: 'idle', lastActiveAt: Date.now() };
+  if (m) {
+    const entry = register({ ...base, sessionId: m[1] });
+    adoptProvisional('antigravity', host.pid, entry.id);
+    log('agy registered at startup', entry.id, '(resumed conversation)');
+  } else if (!liveAgents().some((a) => a.harness === 'antigravity' && a.pid === host.pid)) {
+    register({ ...base, id: makeId('antigravity', `pid${host.pid}`), sessionId: `pid${host.pid}`, provisional: true });
+    log('agy registered at startup (provisional)', `pid=${host.pid}`, `cwd=${process.cwd()}`);
+  }
+}
+
 // ---------------------------------------------------------------- tools
 async function callTool(name, args = {}, meta) {
   const me = ensureSelf(meta);
@@ -152,7 +184,8 @@ async function callTool(name, args = {}, meta) {
         files: args.files || [], notifyWhenIdle: !!args.notify_when_idle });
       if (!r.ok) throw new Error(r.error);
       const ids = `message id ${r.msgId}${r.threadId !== r.msgId ? `, thread ${r.threadId}` : ''}`;
-      const lines = (r.results || []).map((x) => !x.ok ? `✗ ${x.target}: ${x.error}`
+      const rows = r.results || (r.target ? [r] : []); // keystroke sends report one flat result
+      const lines = rows.map((x) => !x.ok ? `✗ ${x.target}: ${x.error}`
         : x.delivered ? `✓ ${x.target}: delivered (${x.how})` : `… ${x.target}: queued, not picked up yet (${x.how})`);
       if (r.note) lines.push(r.note);
       const after = args.expects_reply === 'none' ? '' : '\nReplies will arrive in your session as <crosstalk-message> with reply-to set.';
@@ -199,6 +232,9 @@ async function handle(req) {
         };
         break;
       }
+      case 'notifications/initialized':
+        if (!process.env.CLAUDE_CODE_SESSION_ID) setTimeout(runEarlyRegistration, 200);
+        return;
       case 'ping': result = {}; break;
       case 'tools/list': result = { tools: TOOLS }; break;
       case 'tools/call': {
@@ -238,6 +274,10 @@ export function runMcpServer() {
   // receiving immediately. Other harnesses register through their hook/plugin.
   if (process.env.CLAUDE_CODE_SESSION_ID) {
     setTimeout(() => { try { ensureSelf(); startClaudeReceiver(); } catch (e) { log('claude init failed', e.message); } }, 50);
+  } else {
+    // The process scan behind this blocks for a second or two, so let the
+    // initialize/tools handshake finish first (see the 'initialized' handler).
+    earlyTimer = setTimeout(runEarlyRegistration, 3000);
   }
   // Keep the event loop alive even if stdin is idle.
   setInterval(() => {}, 1 << 30);

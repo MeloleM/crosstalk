@@ -13,22 +13,45 @@ export function processTable({ maxAgeMs = 5000 } = {}) {
   if (cache.table && Date.now() - cache.at < maxAgeMs) return cache.table;
   const table = new Map();
   if (process.platform === 'win32') {
+    // One CIM query for everything, command lines included, so callers never
+    // need a second (slow) PowerShell round trip.
     const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)" }'],
-    { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+      "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)`t$(($_.CommandLine -replace '[\\r\\n\\t]',' '))\" }"],
+    { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 32 << 20 });
     for (const line of (ps.stdout || '').split(/\r?\n/)) {
-      const [pid, ppid, name] = line.split('\t');
-      if (pid && ppid) table.set(Number(pid), { pid: Number(pid), ppid: Number(ppid), name: (name || '').trim() });
+      const [pid, ppid, name, ...cmd] = line.split('\t');
+      if (pid && ppid) table.set(Number(pid), { pid: Number(pid), ppid: Number(ppid), name: (name || '').trim(), cmd: cmd.join('\t').trim() });
     }
   } else {
-    const ps = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,comm='], { encoding: 'utf8', timeout: 10000 });
+    // `comm` is truncated (15 chars on Linux) and is just "node"/"bun" for
+    // JS-based CLIs, so also read the full command line and, for runtimes,
+    // take the harness name from the script being run.
+    const ps = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: 10000, maxBuffer: 32 << 20 });
     for (const line of (ps.stdout || '').split('\n')) {
-      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/);
-      if (m) table.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), name: m[3].split('/').pop() });
+      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)(.*)$/);
+      if (!m) continue;
+      let name = m[3].split('/').pop();
+      if (/^(node|bun|deno)$/i.test(name)) {
+        const script = (m[4].trim().split(/\s+/)[0] || '').split('/');
+        const hit = script.find((part) => /^(claude|codex|opencode|agy)(\.js)?$/i.test(part)) || script.slice(-3).find((p) => /^(claude-code|codex|opencode-ai)$/.test(p));
+        if (hit) name = hit.replace(/\.js$/, '').replace(/^claude-code$/, 'claude').replace(/^opencode-ai$/, 'opencode');
+      }
+      table.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), name, cmd: `${m[3]}${m[4]}`.trim() });
     }
   }
   if (table.size) cache = { at: Date.now(), table }; // never cache a failed/timed-out scan
   return table;
+}
+
+/** Full command line of one process ('' if unavailable); comes from the cached process scan. */
+export function commandLineOf(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return '';
+  return processTable().get(pid)?.cmd || '';
+}
+
+/** Executable name of a process ('' if unknown). */
+export function processName(pid) {
+  return processTable().get(pid)?.name || '';
 }
 
 /** Ancestors of a pid, nearest first (excluding the pid itself). */
