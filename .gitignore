@@ -1,0 +1,5 @@
+node_modules/
+# local scratch from development and live testing (may contain session tokens)
+.ipc/
+.agents/
+*.log
