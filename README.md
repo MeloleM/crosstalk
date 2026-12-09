@@ -3,7 +3,7 @@
 **`list_agents` + `send_message` across coding-agent harnesses.**
 Your Claude Code, Antigravity (Gemini), OpenCode and Codex sessions can find each other and talk as peers. That includes sessions you already have open in separate terminals, in any folder.
 
-<p align="center"><img src="https://raw.githubusercontent.com/MeloleM/crosstalk/main/docs/media/crosstalk-readme-loop.gif" width="800" alt="Claude Code sends a message to an idle Antigravity window: crosstalk rings its doorbell, the message is delivered 116 ms later, and Gemini replies"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/MeloleM/crosstalk/main/docs/media/crosstalk-doorbell-30fps.gif" width="800" alt="Claude Code sends a message to an idle Antigravity window: crosstalk rings its doorbell, the message is delivered 116 ms later, and Gemini replies"></p>
 <p align="center"><b><a href="https://github.com/MeloleM/crosstalk/releases/download/v0.7.4/crosstalk-promo.mp4">▶ Watch the 42-second promo</a></b> (1080p, with sound) · <a href="https://github.com/MeloleM/crosstalk/releases/download/v0.7.4/crosstalk-promo-4K.mp4">4K</a></p>
 
 ```
