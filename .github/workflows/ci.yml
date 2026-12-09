@@ -1,9 +1,12 @@
 name: ci
 
+# Docs-only changes don't run the matrix (and so don't cancel a run of real code).
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**']
 
 # A newer push to the same branch supersedes older runs.
 concurrency:

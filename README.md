@@ -3,6 +3,8 @@
 **`list_agents` + `send_message` across coding-agent harnesses.**
 Your Claude Code, Antigravity (Gemini), OpenCode and Codex sessions can find each other and talk as peers. That includes sessions you already have open in separate terminals, in any folder.
 
+<p align="center"><img src="docs/media/crosstalk-readme-loop.gif" width="800" alt="Claude Code sends a message to an idle Antigravity window: crosstalk rings its doorbell, the message is delivered 116 ms later, and Gemini replies"></p>
+
 ```
  Claude Code ──┐                                     ┌── Antigravity (agy)
                │   ~/.crosstalk/agents/*.json        │
@@ -19,7 +21,7 @@ Every harness gets the same MCP server with six tools:
 
 | Tool | What it does |
 |---|---|
-| `list_agents` | Sessions on this machine you can message: address, harness, folder, busy/idle, role note, how delivery works. |
+| `list_agents` | Sessions on this machine you can message: address, harness, the model it runs, folder, busy/idle, role note, how delivery works. |
 | `send_message` | Send text to a session, to several (`"a, b"`), or to a `#channel`. An idle recipient starts a new turn with it; a busy one reads it between tool calls. Optional `reply_to` (threads), `expects_reply` (`open`/`once`/`none`), `files` (attachments), `notify_when_idle`. |
 | `watch_agent` | Get one `<crosstalk-event>` when a peer finishes its turn (`idle`) or ends (`exit`), so you don't have to poll. |
 | `channel` | Group rooms: `join`, `leave`, `list`, `history`. Late joiners can catch up on a room's history. |
