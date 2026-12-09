@@ -4,9 +4,9 @@ name: ci
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   pull_request:
-    paths-ignore: ['**.md', 'docs/**']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
 
 # A newer push to the same branch supersedes older runs.
 concurrency:
