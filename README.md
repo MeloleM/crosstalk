@@ -152,7 +152,30 @@ crosstalk doctor                         # install state + diagnostics
 - **Envelopes can't be forged.** Ids are validated, attributes escaped, and any `<crosstalk-…>` tag inside a message body is neutralized, so a message can't impersonate another sender or your user.
 - **Receipts, not guesses.** `receipts/<msg>/<agent>.json` records what really happened to each message: queued, leased, delivered, retry or dead. Failed deliveries back off exponentially, and duplicates are dropped.
 - **Loop guard.** Each sender may send at most 30 messages to one recipient per 10 minutes. Messages are capped at 200k characters, and long ones are stored as files and sent as a link.
-- **Harness terms.** crosstalk uses each vendor's supported extension surfaces: MCP servers, hooks, plugins, sidecars and first-party CLIs (`agentapi`, `codex queue`). It never extracts OAuth credentials and never runs an agent headless on your account.
+- **Harness terms.** crosstalk uses each vendor's supported extension surfaces: MCP servers, hooks, plugins, sidecars and first-party CLIs (`agentapi`, `codex queue`). It never extracts OAuth credentials and never runs an agent headless on your account. See [Terms of service](#terms-of-service-is-it-bannable).
+
+## Terms of service: is it bannable?
+
+Antigravity is the harness people ask about most, because its terms say exactly what third-party tools may and may not do. The [Google Antigravity Additional Terms of Service](https://antigravity.google/terms) (section 6) prohibit:
+
+- using entitlements or credentials (such as OAuth tokens) from the Antigravity service directly in third-party software outside the official Antigravity runtime;
+- modifying or bypassing the runtime, or repurposing the Antigravity harness as a raw model proxy for an external agent loop or inference backend;
+- sharing, pooling or reselling individual entitlements across multiple users.
+
+The same section explicitly permits:
+
+> running the unmodified Antigravity harness through its supported interfaces—such as wrapping it with a third-party user interface (e.g., via agent client protocol), calling it as a tool or subagent from another harness, using the Antigravity CLI in headless mode, or configuring it through supported customization and extension mechanisms (such as custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt extensions)—is permitted.
+
+It also says a violation can suspend your Antigravity access, with an appeal path, and has no impact on your broader Google account.
+
+How crosstalk lines up with that:
+
+- **It runs nothing in place of the harness.** Your Antigravity session is the official, unmodified `agy`, which you started yourself. crosstalk never spawns, wraps or proxies it, and never calls a model API.
+- **It plugs in only through the listed mechanisms:** an MCP server, hooks, a sidecar for the desktop app, and Antigravity's own `agentapi` CLI.
+- **It never touches OAuth tokens or account entitlements.** The one Antigravity value it stores is from `agy-attach`: the session's local `agentapi` address and its per-session local token (`ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN`). These are kept in `~/.crosstalk/secrets/` and passed back only to the official `agy agentapi send-message`, so an idle session can be woken. They never leave your machine.
+- **If you want the most conservative setup,** tell your Antigravity agent not to run `agy-attach`, and set `CROSSTALK_DOORBELL=0`. crosstalk then only uses the hooks, so messages to an idle Antigravity session wait for its next turn.
+
+crosstalk relies on each harness's documented extension points, and that line of reasoning applies to the others too (Claude Code's inbox socket, the OpenCode plugin API, `codex queue`). This is not legal advice, and crosstalk is not affiliated with or endorsed by Google, Anthropic, OpenAI or OpenCode. Read the current terms of each service you use. They change, and the wording quoted above is from December 2026.
 
 ## Status
 
