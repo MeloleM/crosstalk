@@ -3,7 +3,7 @@
 // gives sidecars the agentapi credentials, so this is what lets a message wake
 // an idle Antigravity conversation instantly.
 import { liveAgents, register } from './registry.js';
-import { addNotice, claim, requeue, watchInboxes, log, markDelivered } from './store.js';
+import { addNotice, dropNotice, claim, requeue, watchInboxes, log, markDelivered } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
 import { render, noticeLine } from './deliver.js';
 import { sendToAntigravity, agentapiAvailable } from './adapters/antigravity.js';
@@ -30,8 +30,9 @@ export async function runAgySidecar() {
         }
         for (const m of claim(a.id)) {
           try {
-            await sendToAntigravity(a.sessionId, render(m), `crosstalk: message from ${m.from.name}`);
-            addNotice(a.id, noticeLine(m));
+            const notice = addNotice(a.id, noticeLine(m)); // before the send: agy may start the turn first
+            try { await sendToAntigravity(a.sessionId, render(m), `crosstalk: message from ${m.from.name}`); }
+            catch (e) { dropNotice(notice); throw e; }
             markDelivered(a.id, m, 'agy-sidecar');
             log('delivered', m.id, '->', a.name, 'via agentapi');
           } catch (e) {

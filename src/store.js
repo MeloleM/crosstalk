@@ -291,13 +291,23 @@ export function watchInboxes(onReady, { pollMs = 1500, agentId } = {}) {
 const NOTICES_DIR = path.join(HOME, 'notices');
 let noticeSeq = 0;
 
+/** Leave a notice; returns its file (so a failed delivery can take it back) or null. */
 export function addNotice(agentId, line) {
   try {
     const dir = path.join(NOTICES_DIR, safeId(agentId));
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const seq = String(noticeSeq = (noticeSeq + 1) % 1e6).padStart(6, '0');
-    writeJsonAtomic(path.join(dir, `${Date.now()}-${process.pid}-${seq}.json`), { line: String(line), at: Date.now() });
-  } catch (e) { log('notice write failed', agentId, e.message); }
+    const file = path.join(dir, `${Date.now()}-${process.pid}-${seq}.json`);
+    writeJsonAtomic(file, { line: String(line), at: Date.now() });
+    return file;
+  } catch (e) { log('notice write failed', agentId, e.message); return null; }
+}
+
+export function dropNotice(file) { if (file) { try { fs.unlinkSync(file); } catch {} } }
+
+/** Remove everything left for an agent (it ended). */
+export function clearNotices(agentId) {
+  try { fs.rmSync(path.join(NOTICES_DIR, safeId(agentId)), { recursive: true, force: true }); } catch {}
 }
 
 /** Take (and remove) an agent's pending notices, oldest first. Stale ones are dropped unseen. */

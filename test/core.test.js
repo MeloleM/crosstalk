@@ -396,7 +396,11 @@ test('arrivals are visible: notice lines, agy PreInvocation display steps, codex
   const msg = { id: 'msg-vis001-abcdef', ts: Date.now(), from: { id: 'claude-x', name: 'proj@claude', harness: 'claude' }, text: 'Please   review\nthe diff', expectsReply: 'once' };
   assert.equal(noticeLine(msg), '📨 crosstalk · message from proj@claude: Please review the diff');
   assert.equal(noticeLine({ ...msg, priority: 'quiet', channel: '#dev' }), '📨 crosstalk · message from proj@claude in #dev (quiet): Please review the diff');
-  assert.equal(noticeFromEnvelope(`hi\n${render(msg)}`), noticeLine(msg), 'a codex-queue prompt is recognised');
+  assert.equal(noticeFromEnvelope(render(msg)), noticeLine(msg), 'a codex-queue prompt is recognised');
+  assert.equal(noticeFromEnvelope(`look at this log:\n${render(msg)}`), null, 'a prompt that only quotes an envelope is not an arrival');
+  assert.equal(noticeFromEnvelope(render({ ...msg, id: 'not-an-id' })), null, 'needs a real message id');
+  const ev = { id: 'evt-vis001-abcdef', ts: Date.now(), kind: 'event', event: { type: 'idle', agent: 'proj@agy' }, text: 'proj@agy finished its turn.', from: { name: 'crosstalk', harness: 'cli' } };
+  assert.equal(noticeFromEnvelope(render(ev)), '📨 crosstalk · proj@agy finished its turn.', 'watch events too');
   assert.equal(noticeFromEnvelope('just a normal prompt'), null);
 
   const hook = (target, input) => {
@@ -409,10 +413,12 @@ test('arrivals are visible: notice lines, agy PreInvocation display steps, codex
   store.addNotice(agyId, noticeLine({ ...msg, text: 'sent by agentapi' }));
   store.enqueue(agyId, { ...msg, id: 'msg-vis002-abcdef', text: 'waiting in the inbox' });
   const pre = hook('agy', { hookEventName: 'PreInvocation', conversationId: conv, cwd: '/w/vis', invocationNum: 1 });
-  const kinds = pre.injectSteps.map((s) => Object.keys(s)[0]);
-  assert.deepEqual(kinds.slice(0, 3), ['errorMessage', 'errorMessage', 'systemMessage'], 'visible lines first, then the message for the model');
-  assert.match(pre.injectSteps[0].errorMessage.userMessage, /sent by agentapi/);
-  assert.match(pre.injectSteps[1].errorMessage.userMessage, /waiting in the inbox/);
+  const steps = pre.injectSteps.map((x) => x.systemMessage);
+  assert.ok(steps.every(Boolean), 'only systemMessage steps: no errorMessage (that breaks agy -p)');
+  assert.equal(steps[0].systemMessage, '', 'a notice shows the user a line and sends the model nothing');
+  assert.match(steps[0].metadata.user_markdown, /^📨 \*\*crosstalk\*\* · message from \*\*proj@claude\*\*: sent by agentapi/);
+  assert.match(steps[1].metadata.user_markdown, /waiting in the inbox/, 'a hook-delivered message carries its own visible line');
+  assert.match(steps[1].systemMessage, /<crosstalk-message [^>]*id="msg-vis002-abcdef"/, '...and the message for the model');
   assert.deepEqual(store.takeNotices(agyId), [], 'notices are shown once');
 
   // Codex: a prompt that arrived through `codex queue` gets a visible line.
@@ -421,4 +427,18 @@ test('arrivals are visible: notice lines, agy PreInvocation display steps, codex
   assert.equal(cx.systemMessage, noticeLine(msg));
   const plain = hook('codex', { hook_event_name: 'UserPromptSubmit', session_id: thread, cwd: '/w/vis', prompt: 'fix the tests' });
   assert.equal(plain.systemMessage, undefined, 'ordinary prompts stay quiet');
+});
+
+test('agentapi delivery leaves its notice before sending, and takes it back if the send fails', async () => {
+  const { default: agy } = await import('../src/adapters/antigravity.js');
+  const files = [];
+  const ctx = { render, readSecret: () => ({ ls: 'localhost:1', csrf: 'x', exe: process.execPath + '-does-not-exist' }), isAlive: () => true,
+    notice: (id, m) => { const f = store.addNotice(id, 'n'); files.push(f); return f; }, dropNotice: store.dropNotice };
+  const a = { id: 'agy-notice-test', sessionId: 'feed0004', receiver: { kind: 'agy-agentapi', pid: alive } };
+  await assert.rejects(agy.deliver(a, { id: 'msg-n1-abcdef', ts: Date.now(), from: { name: 'x@claude', harness: 'claude' }, text: 'hi' }, ctx));
+  assert.equal(files.length, 1, 'the notice was written before the send');
+  assert.equal(fs.existsSync(files[0]), false, 'and removed when the send failed');
+  store.addNotice('agy-notice-test', 'left over');
+  registry.forget('agy-notice-test');
+  assert.deepEqual(store.takeNotices('agy-notice-test'), [], 'forget() clears notices');
 });

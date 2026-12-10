@@ -78,6 +78,15 @@ export async function agyAttach() {
   console.log(`crosstalk: attached. Other agents can now reach this conversation instantly as "${a.name}".`);
   process.exit(0);
 }
+/** "📨 crosstalk · message from x@claude: text" → bold markdown, with the text escaped. */
+function toMarkdown(line) {
+  const m = /^📨 crosstalk · (message from (\S+)( in \S+)?( \(quiet\))?: )?([\s\S]*)$/.exec(line);
+  const esc = (s) => String(s).replace(/([\\`*_[\]<>#|~])/g, '\\$1');
+  if (!m) return `📨 **crosstalk** · ${esc(line)}`;
+  if (!m[1]) return `📨 **crosstalk** · ${esc(m[5])}`;
+  return `📨 **crosstalk** · message from **${esc(m[2])}**${esc(m[3] || '')}${esc(m[4] || '')}: ${esc(m[5])}`;
+}
+
 export async function agyHook() {
   let input = {};
   try { input = JSON.parse((await readStdin()) || '{}'); } catch {}
@@ -96,11 +105,16 @@ export async function agyHook() {
 
   if (ev === 'PreInvocation') {
     const msgs = claim(id);
-    // agy shows the user nothing for a systemMessage step or an agentapi
-    // message. An errorMessage step is shown to the user and never sent to the
-    // model, so each arrival gets one visible line first.
-    const shown = [...takeNotices(id), ...msgs.map(noticeLine)].map((line) => ({ errorMessage: { userMessage: line } }));
-    const steps = [...shown, ...msgs.map((m) => ({ systemMessage: { systemMessage: render(m) } }))];
+    // agy's UI shows nothing for an agentapi message or a plain systemMessage
+    // step. metadata.user_markdown (see agy's bundled hooks.md) is rendered to
+    // the user inline and never read by the model, so each arrival gets a
+    // visible line. (Not errorMessage: that marks the turn as errored and makes
+    // `agy -p` exit non-zero.)
+    const show = (line) => ({ systemMessage: { systemMessage: '', metadata: { user_markdown: toMarkdown(line) } } });
+    const steps = [
+      ...takeNotices(id).map(show),
+      ...msgs.map((m) => ({ systemMessage: { systemMessage: render(m), metadata: { user_markdown: toMarkdown(noticeLine(m)) } } })),
+    ];
     for (const m of msgs) markDelivered(id, m, 'agy-hook');
     if (msgs.length) log('delivered', msgs.map((m) => m.id).join(','), '-> agy via PreInvocation hook');
     // Hooks never see agy's agentapi credentials; only the agent's own shell

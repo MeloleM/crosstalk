@@ -46,11 +46,15 @@ export function noticeLine(msg) {
 
 /** The notice line for a prompt that arrived as a raw crosstalk envelope (Codex's `codex queue`), or null. */
 export function noticeFromEnvelope(text) {
-  const m = /<crosstalk-message( [^>]*)>\n([\s\S]*?)\n<\/crosstalk-message>/.exec(String(text || ''));
+  // Only a prompt that IS a crosstalk delivery: the envelope at the very start,
+  // with a valid id, followed by crosstalk's own note. A prompt that merely
+  // quotes one (a pasted log, a README example) doesn't count.
+  const m = /^\s*<crosstalk-(message|event)( [^>]*)>\r?\n([\s\S]*?)\r?\n<\/crosstalk-\1>\r?\n\((?:This message|Sent from a terminal|Notification from crosstalk)/.exec(String(text || ''));
   if (!m) return null;
-  const at = (k) => (new RegExp(` ${k}="([^"]*)"`).exec(m[1]) || [])[1];
-  if (!at('from')) return null;
-  return noticeLine({ from: { name: at('from') }, channel: at('channel'), priority: at('priority'), text: m[2] });
+  const at = (k) => (new RegExp(` ${k}="([^"]*)"`).exec(m[2]) || [])[1];
+  if (m[1] === 'event') return noticeLine({ kind: 'event', text: m[3] });
+  if (!at('from') || !/^msg-[a-z0-9]+-[a-f0-9]+$/.test(at('id') || '')) return null;
+  return noticeLine({ from: { name: at('from') }, channel: at('channel'), priority: at('priority'), text: m[3] });
 }
 
 /**

@@ -97,8 +97,13 @@ export default {
   // Sender-side wake: only once the session has attached its agentapi endpoint.
   canDeliver: (a, ctx) => Boolean(creds(a, ctx)),
   async deliver(a, msg, ctx) {
-    await sendToAntigravity(a.sessionId, ctx.render(msg), `crosstalk: message from ${msg.from.name}`, creds(a, ctx));
-    ctx.notice?.(a.id, msg); // agy's UI shows nothing for an agentapi message; its PreInvocation hook shows this line
+    // agy's UI shows nothing for an agentapi message; its PreInvocation hook
+    // shows this notice. Written first: agy can start the turn before the
+    // agentapi command returns. Taken back if the send fails.
+    const notice = ctx.notice?.(a.id, msg);
+    try {
+      await sendToAntigravity(a.sessionId, ctx.render(msg), `crosstalk: message from ${msg.from.name}`, creds(a, ctx));
+    } catch (e) { ctx.dropNotice?.(notice); throw e; }
     return { via: 'agentapi' };
   },
   /** Stale endpoint (agy or its language server restarted): forget the credentials, re-ask for agy-attach. */

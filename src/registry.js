@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock, deleteSecret, writeSecret, writeReceipt } from './store.js';
+import { AGENTS_DIR, ensureDirs, readJson, writeJsonAtomic, safeId, inboxDir, log, withLock, deleteSecret, writeSecret, writeReceipt, clearNotices } from './store.js';
 import { isAlive } from './pid.js';
 import { harnessLabel, harnessShort } from './adapters/index.js';
 import { fireWatchers, moveWatchers } from './threads.js';
@@ -87,6 +87,7 @@ export function forget(id) {
   const a = getAgent(id);
   try { fs.unlinkSync(agentFile(id)); } catch {}
   deleteSecret(id);
+  clearNotices(id);
   if (a) { try { fireWatchers(a, 'exit'); } catch {} }
   // Leave unread mail around briefly in case the id comes back (resume); prune old.
   try {

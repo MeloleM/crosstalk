@@ -2,7 +2,7 @@
 // the MCP server and the CLI.
 import fs from 'node:fs';
 import path from 'node:path';
-import { addNotice, enqueue, claim, requeueBatch, pending, newId, log, receipt, markDelivered, readSecret, deleteSecret } from './store.js';
+import { addNotice, dropNotice, enqueue, claim, requeueBatch, pending, newId, log, receipt, markDelivered, readSecret, deleteSecret } from './store.js';
 import { liveAgents, resolve, register, getAgent, moveAgentState, makeId, forget } from './registry.js';
 import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
@@ -29,7 +29,8 @@ function directPath(ad, a, ctx) {
 function adapterCtx() {
   return { isAlive, readSecret, processName, render, doorbellEnabled: doorbellEnabled(),
     /** Leave a one-line "message arrived" notice that the session's own hook shows the user. */
-    notice: (agentId, msg) => addNotice(agentId, noticeLine(msg)) };
+    notice: (agentId, msg) => addNotice(agentId, noticeLine(msg)),
+    dropNotice };
 }
 /** What an adapter may change when a delivery fails (see onDeliverError). */
 const adapterApi = { register, deleteSecret, log };
