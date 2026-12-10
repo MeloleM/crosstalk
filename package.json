@@ -1,6 +1,6 @@
 {
   "name": "@melolem/crosstalk",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "description": "ListAgents + SendMessage across coding-agent harnesses (Claude Code, Antigravity, OpenCode, Codex). Peer-to-peer messaging between sessions you already have open - no meta-harness, no spawning.",
   "type": "module",
   "bin": {

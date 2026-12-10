@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.6
+Fixes from Gemini's review of 0.8.4 and 0.8.5, and a closer look at what the Antigravity CLI shows:
+- **Antigravity arrival line, chosen per window.** The interactive `agy` CLI only displays `errorMessage` steps, so CLI windows get the red line, which never reaches the model, followed by the message. `agy -p` runs get no line, so they can't be marked failed. The desktop app gets an inline `user_markdown` line, which it supports and the CLI ignores. The mode is detected once per Antigravity process.
+- **Notices are never late:** the notice is written before the `agentapi` send and taken back if the send fails.
+- **Codex:** a notice only appears for a prompt that IS a crosstalk delivery (anchored, valid id), not for one that merely quotes one; watch events are covered too.
+- Ending a session clears its notices.
+
 ## 0.8.5
 From a Claude Code session's field report:
 - **Quiet messages no longer claim "delivered".** The status reads "queued (quiet)". When the recipient is idle, the sender is told it is NOT read yet and won't be until that session's next turn, and that resending with `priority="wake"` starts one now.
