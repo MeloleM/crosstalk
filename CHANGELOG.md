@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.7
+- **Antigravity shows the whole message.** The agy CLI draws the arrival notice as plain text that can't be expanded (Ctrl+O does nothing there), so the notice now carries the full message: a header line, then the text, indented, with its line breaks. Text over about 4,000 characters ends with a pointer to `crosstalk show <id>`.
+- **`crosstalk show <message id>`** prints a message in full, with sender, recipient and reply status. Messages are kept for 7 days.
+
 ## 0.8.6
 Fixes from Gemini's review of 0.8.4 and 0.8.5, and a closer look at what the Antigravity CLI shows:
 - **Antigravity arrival line, chosen per window.** The interactive `agy` CLI only displays `errorMessage` steps, so CLI windows get the red line, which never reaches the model, followed by the message. `agy -p` runs get no line, so they can't be marked failed. The desktop app gets an inline `user_markdown` line, which it supports and the CLI ignores. The mode is detected once per Antigravity process.

@@ -55,7 +55,9 @@ export function noticeFull(msg, { max = 4000 } = {}) {
   if (msg.kind === 'event') return noticeLine(msg);
   let body = String(msg.text ?? '').replace(/\r\n/g, '\n').trim();
   if (body.length > max) body = `${body.slice(0, max)}\n… (${body.length - max} more characters; full text: crosstalk show ${msg.id})`;
-  return `${head}:\n${body}`;
+  // Indented under the header: agy draws the block from the window's very edge,
+  // where the first column can be clipped.
+  return `${head}:\n${body.split('\n').map((l) => `   ${l}`).join('\n')}`;
 }
 
 /** The notice line for a prompt that arrived as a raw crosstalk envelope (Codex's `codex queue`), or null. */
