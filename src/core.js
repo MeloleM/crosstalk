@@ -144,8 +144,35 @@ export function addressableAgents() {
       if (procs.some((p) => p.pid === a.pid && p.harness === ad.id)) leftover.add(a.id);
     }
   }
+  // Harnesses whose window shows one conversation at a time (Antigravity): a
+  // process that registered several (after /new, or a sub-conversation the agent
+  // started for research) has only one current conversation, the most recently
+  // active. The others can't be reached in that window: hide them, and retire
+  // them once idle for a while.
+  for (const ad of ADAPTERS.filter((x) => x.oneSessionPerProcess)) {
+    const byPid = new Map();
+    for (const a of all) {
+      if (a.harness !== ad.id || a.provisional) continue;
+      byPid.set(a.pid, [...(byPid.get(a.pid) || []), a]);
+    }
+    for (const [pid, group] of byPid) {
+      if (group.length < 2) continue;
+      if (typeof ad.oneSessionPerProcess === 'function' && !ad.oneSessionPerProcess(processName(pid))) continue;
+      const lastActive = (a) => a.lastActiveAt || a.updatedAt || 0;
+      group.sort((x, y) => lastActive(y) - lastActive(x));
+      for (const a of group.slice(1)) {
+        leftover.add(a.id);
+        const idleFor = Date.now() - lastActive(a);
+        if (idleFor > STALE_CONVERSATION_MS) {
+          log('retired old conversation', a.id, a.name, `idle ${Math.round(idleFor / 60e3)}m, its window shows ${group[0].name}`);
+          forget(a.id);
+        }
+      }
+    }
+  }
   return all.filter((a) => !leftover.has(a.id));
 }
+const STALE_CONVERSATION_MS = 30 * 60e3;
 
 /**
  * The sessions list_agents shows: the addressable ones, minus a provisional
@@ -173,6 +200,7 @@ export function listAgents({ self, includeUnmanaged = false } = {}) {
     delivery: reachability(a).how,
     note: a.note,
     outdated: a.harness === 'cli' ? null : outdatedNote(a),
+    waiting: pending(a.id).length,
   }));
   const unmanaged = [];
   if (includeUnmanaged) {
@@ -214,6 +242,7 @@ export function formatList({ rows, unmanaged }, self) {
       lines.push(`      cwd: ${r.cwd || '?'}${r.title ? `  ·  "${r.title}"` : ''}`);
       if (r.note) lines.push(`      note: ${r.note}`);
       if (r.outdated) lines.push(`      ⚠ ${r.outdated}`);
+      if (r.waiting) lines.push(`      ${r.waiting} message${r.waiting === 1 ? '' : 's'} waiting, not read yet${r.status === 'idle' ? ' (it is idle: quiet mail waits for its next turn)' : ''}`);
       lines.push(`      delivery: ${r.delivery}`);
     }
   }
@@ -349,7 +378,13 @@ async function deliverTo(target, msg, waitSeconds) {
   log('queued', msg.id, `${msg.from.name} -> ${target.name}`, msg.priority === 'quiet' ? '(quiet)' : '');
   if (msg.priority === 'quiet') {
     // Nothing is pushed: the receiver picks it up at a natural turn boundary.
-    return { ok: true, delivered: false, quiet: true, how: adapterFor(target.harness)?.quietHow || 'quiet: waits in its inbox', target: target.name };
+    // Say so plainly when nothing will pick it up soon: a quiet message to an
+    // idle session waits until that session's next turn, however long that is.
+    const quietHow = adapterFor(target.harness)?.quietHow || 'queued (quiet): it reads this during its next turn';
+    const how = statusOf(target) === 'idle'
+      ? `queued (quiet), NOT read yet: ${target.name} is idle, so it sees this only when its next turn starts. If it should act on it now, send it again with priority="wake".`
+      : quietHow;
+    return { ok: true, delivered: false, quiet: true, how, target: target.name };
   }
   // A provisional identity can be adopted by the real session between resolve
   // and enqueue; follow it so the message isn't stranded in the old inbox.

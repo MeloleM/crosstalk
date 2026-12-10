@@ -295,14 +295,48 @@ test('priority defaults: wake for direct asks, quiet for FYIs and un-mentioned r
 });
 
 test('quiet mail waits for a natural turn and is never pushed', async () => {
-  const q = registry.register({ harness: 'opencode', sessionId: 'ses_quiet0001', pid: alive, cwd: '/w/quiet' });
+  const q = registry.register({ harness: 'opencode', sessionId: 'ses_quiet0001', pid: alive, cwd: '/w/quiet', status: 'busy' });
   const r = await sendMessage({ from: me, to: q.name, text: 'no rush', expectsReply: 'none', waitSeconds: 0 });
   assert.equal(r.quiet, true);
-  assert.match(r.how, /^quiet/);
+  assert.match(r.how, /^queued \(quiet\)/, 'never claims "delivered"');
   assert.equal(store2.claim(q.id, { includeQuiet: false }).length, 0, 'a waking receiver leaves it');
   const [m] = store2.claim(q.id, { includeQuiet: true });
   assert.equal(m.priority, 'quiet');
   assert.match(render(m), /priority="quiet"/);
+});
+
+test('quiet mail to an idle session says it is not read yet, and list_agents shows the backlog', async () => {
+  const q = registry.register({ harness: 'opencode', sessionId: 'ses_quiet0002', pid: alive, cwd: '/w/quiet2', status: 'idle' });
+  const r = await sendMessage({ from: me, to: q.name, text: 'heads up', expectsReply: 'none', waitSeconds: 0 });
+  assert.match(r.how, /NOT read yet: .* is idle.*priority="wake"/);
+  const { listAgents, formatList } = await import('../src/core.js');
+  assert.match(formatList(listAgents()), /quiet2@opencode[\s\S]*?1 message waiting, not read yet \(it is idle/);
+  store2.claim(q.id, { includeQuiet: true });
+});
+
+test('one agy window = one current conversation; separate agy windows all stay reachable', async () => {
+  const { addressableAgents } = await import('../src/core.js');
+  const t0 = Date.now();
+  // Two conversations registered by the SAME process (this test process stands in for one agy window).
+  const older = registry.register({ harness: 'antigravity', sessionId: 'feed0003-old-conv', pid: alive, cwd: '/w/one', lastActiveAt: t0 - 5 * 60e3 });
+  const current = registry.register({ harness: 'antigravity', sessionId: 'feed0003-new-conv', pid: alive, cwd: '/w/one', lastActiveAt: t0 });
+  const { adapterFor } = await import('../src/adapters/index.js');
+  const ad = adapterFor('antigravity');
+  const real = ad.oneSessionPerProcess;
+  ad.oneSessionPerProcess = () => true; // the test runner isn't agy.exe; treat it as one
+  try {
+    const ids = addressableAgents().map((a) => a.id);
+    assert.ok(ids.includes(current.id), 'the window\'s current conversation is reachable');
+    assert.ok(!ids.includes(older.id), 'an older conversation in the same window is not');
+    assert.ok(registry.getAgent(older.id), 'not retired before 30 idle minutes');
+  } finally { ad.oneSessionPerProcess = real; }
+  assert.equal(real('agy.exe'), true);
+  assert.equal(real('Antigravity.exe'), false, 'the desktop app shows several conversations: rule off');
+  // A second agy window is another process: both of its peers stay reachable.
+  const other = registry.register({ harness: 'antigravity', sessionId: 'feed0003-window-2', pid: process.ppid, cwd: '/w/one', lastActiveAt: t0 - 60 * 60e3 });
+  ad.oneSessionPerProcess = () => true;
+  try { assert.ok(addressableAgents().some((a) => a.id === other.id), 'separate windows are independent, however idle'); }
+  finally { ad.oneSessionPerProcess = real; }
 });
 
 test('versions compare numerically and stale receivers are flagged', async () => {

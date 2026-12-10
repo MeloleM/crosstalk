@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.5
+From a Claude Code session's field report:
+- **Quiet messages no longer claim "delivered".** The status reads "queued (quiet)". When the recipient is idle, the sender is told it is NOT read yet and won't be until that session's next turn, and that resending with `priority="wake"` starts one now.
+- **`list_agents` shows each peer's backlog,** for example "1 message waiting, not read yet (it is idle: quiet mail waits for its next turn)".
+- **Antigravity: one window, one conversation.** An `agy` CLI process that registered several conversations (after `/new`, or a sub-conversation the agent started) only shows its most recently active one. The others are hidden, can't be messaged, and are retired after 30 idle minutes. Separate `agy` windows are separate processes and all stay reachable. The desktop app, which shows several conversations, is not affected.
+
 ## 0.8.4
 - **You can see when a message arrives, in every harness.** Each arrival shows a line like `📨 crosstalk · message from x@claude: first words…`:
   - **Antigravity:** its UI showed nothing for an incoming message. Now its `PreInvocation` hook adds a display-only step (`errorMessage`, shown in red, never sent to the model) for every message, including ones delivered through `agentapi`. Verified live.

@@ -69,9 +69,11 @@ export default {
   id: 'antigravity',
   label: 'Antigravity',
   short: 'agy',
+  /** The agy CLI shows one conversation per window; older ones in the same process are leftovers. (Not the desktop app, which shows several.) */
+  oneSessionPerProcess: (exeName) => /^agy(\.exe)?$/i.test(exeName || ''),
   exe: /^(agy|antigravity)(\.exe)?$/i, // CLI, and the desktop app
   capabilities: { wake: 'any-process', quiet: 'turn-boundary' },
-  quietHow: 'quiet: delivered at its next turn (PreInvocation hook)',
+  quietHow: 'queued (quiet): it reads this when its next turn starts',
 
   reachability(a, ctx) {
     if (creds(a, ctx)) return { push: true, how: 'instant (Antigravity agentapi)' };

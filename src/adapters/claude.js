@@ -36,7 +36,7 @@ export default {
   short: 'claude',
   exe: /^claude(\.exe)?$/i,
   capabilities: { wake: 'resident', quiet: 'hold-until-busy' },
-  quietHow: 'quiet: delivered when that session is next busy (between its tool calls)',
+  quietHow: 'queued (quiet): it reads this during its next turn',
 
   reachability(a, ctx) {
     const live = a.receiver && a.receiver.pid && ctx.isAlive(a.receiver.pid);

@@ -86,7 +86,7 @@ export default {
   short: 'codex',
   exe: /^codex(\.exe)?$/i,
   capabilities: { wake: 'any-process', quiet: 'turn-boundary' },
-  quietHow: 'quiet: added to its next prompt (UserPromptSubmit hook)',
+  quietHow: 'queued (quiet): it reads this with its next prompt',
 
   /** Not a session window: the shared app-server daemon, and one-shot subcommands (queue, exec, mcp, ...). */
   isDaemon: (proc) => NOT_A_WINDOW.test(codexArgs(proc.cmd).trim()),
