@@ -181,6 +181,13 @@ export function addressableAgents() {
       }
     }
   }
+  // A session the harness knows has no window open (OpenCode 2's shared server
+  // keeps folders loaded after their last window closes): nobody would see a
+  // message run there, so it isn't addressable. Unknown (null) counts as open.
+  const ctx = adapterCtx();
+  for (const ad of ADAPTERS.filter((x) => x.hasWindow)) {
+    for (const a of all) if (a.harness === ad.id && ad.hasWindow(a, ctx) === false) leftover.add(a.id);
+  }
   return all.filter((a) => !leftover.has(a.id));
 }
 const STALE_CONVERSATION_MS = 30 * 60e3;

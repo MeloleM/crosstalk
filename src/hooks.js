@@ -202,8 +202,10 @@ export async function codexHook() {
   // hand-over: once it sits in the thread's own inbox, crosstalk's Codex pump
   // can grab it first and send it with `codex queue`, costing a second turn
   // while the doorbell turn finds nothing.
+  // Only in the prompt hook: Codex fires SessionStart first, and a hand-over
+  // there would put the mail in reach of the pump before this prompt takes it.
   const early = provId && ev === 'UserPromptSubmit' ? claim(provId).map((m) => ({ m, from: provId })) : [];
-  if (provId) adoptById(provId, id);
+  if (provId && ev === 'UserPromptSubmit') adoptById(provId, id);
 
   if (ev === 'UserPromptSubmit') {
     // The user (or a doorbell) just started a turn: hand over everything waiting,

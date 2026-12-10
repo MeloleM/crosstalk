@@ -17,7 +17,8 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { register, liveAgents, forget, makeId, getAgent, adoptProvisional, adoptById } from './registry.js';
 import { fireWatchers } from './threads.js';
-import { claim, requeueBatch, watchInboxes, log, markDelivered } from './store.js';
+import fs from 'node:fs';
+import { HOME, claim, requeueBatch, watchInboxes, log, markDelivered } from './store.js';
 import { render, noticeLine } from './deliver.js';
 import { VERSION } from './version.js';
 
@@ -26,7 +27,16 @@ const stoppers = new Set();
 // 1.x may call both CrosstalkPlugin and the default export's server(), and a
 // second copy would handle every event twice and race the first for the mail.
 const running = new Map(); // folder key -> stop()
-const folderKey = (directory, workspaceID) => `${path.resolve(directory || '.')}${workspaceID ? `#${workspaceID}` : ''}`;
+// A folder's identity: resolved, no trailing slash, and case-insensitive on Windows
+// (OpenCode may report f:\x and F:\x for the same folder).
+const normPath = (p) => { const r = path.resolve(p || '.').replace(/[\\/]+$/, ''); return process.platform === 'win32' ? r.toLowerCase() : r; };
+const folderKey = (directory, workspaceID) => `${normPath(directory)}${workspaceID ? `#${workspaceID}` : ''}`;
+
+// Open OpenCode 2 windows: the TUI part writes opencode-tui/<pid>.json with its
+// folder and removes it when the window closes. The 2.x server keeps a folder
+// loaded for about an hour after its last window closes; without a window,
+// nobody would see a message run. (.seen: the TUI part works on this machine.)
+export const TUI_DIR = path.join(HOME, 'opencode-tui');
 
 /**
  * Deliver the mail of this receiver's sessions as it arrives. Only wake mail
@@ -510,8 +520,15 @@ export const CrosstalkTui = {
         } catch (e) { log('opencode tui: could not show a toast', e.message); }
       }
     });
+    // Mark this window open for its folder (see TUI_DIR); unmark when it closes.
+    const marker = path.join(TUI_DIR, `${process.pid}.json`);
+    try {
+      fs.mkdirSync(TUI_DIR, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(marker, JSON.stringify({ pid: process.pid, directory: here() || null, at: Date.now() }));
+      fs.writeFileSync(path.join(TUI_DIR, '.seen'), String(Date.now()));
+    } catch (e) { log('opencode tui: could not write the window marker', e.message); }
     log('opencode tui plugin loaded', `pid=${process.pid}`, here() || '');
-    return () => stop();
+    return () => { stop(); try { fs.unlinkSync(marker); } catch {} };
   },
 };
 

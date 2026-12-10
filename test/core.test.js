@@ -410,6 +410,8 @@ test('arrivals are visible: notice lines, agy PreInvocation display steps, codex
   // Antigravity: an agentapi delivery left a notice; a hook-delivered message is waiting too.
   const conv = 'feed0002-visible-test';
   const agyId = registry.makeId('antigravity', conv);
+  // Pin the mode: run from inside an agy window, the hook would otherwise find agy as its ancestor and pick 'cli'.
+  registry.register({ harness: 'antigravity', sessionId: conv, pid: process.pid, cwd: '/w/vis', displayMode: 'app', displayModePid: process.pid });
   store.addNotice(agyId, noticeLine({ ...msg, text: 'sent by agentapi' }));
   store.enqueue(agyId, { ...msg, id: 'msg-vis002-abcdef', text: 'waiting in the inbox' });
   const pre = hook('agy', { hookEventName: 'PreInvocation', conversationId: conv, cwd: '/w/vis', invocationNum: 1 });
