@@ -421,6 +421,21 @@ test('arrivals are visible: notice lines, agy PreInvocation display steps, codex
   assert.match(steps[1].systemMessage, /<crosstalk-message [^>]*id="msg-vis002-abcdef"/, '...and the message for the model');
   assert.deepEqual(store.takeNotices(agyId), [], 'notices are shown once');
 
+  // An interactive agy CLI window: its TUI only shows errorMessage steps, so the
+  // visible line is one (red), and the message goes to the model separately.
+  const conv2 = 'feed0005-cli-window';
+  const cliId = registry.makeId('antigravity', conv2);
+  registry.register({ harness: 'antigravity', sessionId: conv2, pid: process.pid, cwd: '/w/vis', displayMode: 'cli', displayModePid: process.pid });
+  store.enqueue(cliId, { ...msg, id: 'msg-vis003-abcdef', text: 'cli window mail' });
+  const cli = hook('agy', { hookEventName: 'PreInvocation', conversationId: conv2, cwd: '/w/vis', invocationNum: 1 });
+  assert.deepEqual(cli.injectSteps.map((x) => Object.keys(x)[0]), ['errorMessage', 'systemMessage']);
+  assert.match(cli.injectSteps[0].errorMessage.userMessage, /^📨 crosstalk · message from proj@claude: cli window mail/);
+  // `agy -p`: nothing visible (errorMessage would fail the run), just the message.
+  registry.register({ harness: 'antigravity', sessionId: conv2, displayMode: 'print' });
+  store.enqueue(cliId, { ...msg, id: 'msg-vis004-abcdef', text: 'print mode mail' });
+  const pr = hook('agy', { hookEventName: 'PreInvocation', conversationId: conv2, cwd: '/w/vis', invocationNum: 1 });
+  assert.deepEqual(pr.injectSteps.map((x) => Object.keys(x)[0]), ['systemMessage']);
+
   // Codex: a prompt that arrived through `codex queue` gets a visible line.
   const thread = '01a2feed-0000-7000-8000-00000000vis1';
   const cx = hook('codex', { hook_event_name: 'UserPromptSubmit', session_id: thread, cwd: '/w/vis', prompt: render(msg) });

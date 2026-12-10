@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { register, getAgent, forget, makeId, adoptProvisional, adoptById, liveAgents } from './registry.js';
 import { fireWatchers } from './threads.js';
 import { addNotice, takeNotices, claim, log, markDelivered, writeSecret } from './store.js';
-import { findHarnessAncestor, isAlive } from './proc.js';
+import { findHarnessAncestor, isAlive, processName, commandLineOf } from './proc.js';
 import { render, noticeLine, noticeFromEnvelope } from './deliver.js';
 
 // Some harnesses (Codex) leave stdin open after writing the payload, so stop
@@ -78,6 +78,22 @@ export async function agyAttach() {
   console.log(`crosstalk: attached. Other agents can now reach this conversation instantly as "${a.name}".`);
   process.exit(0);
 }
+/**
+ * How this agy session shows things to the user: 'cli' (interactive agy
+ * window), 'print' (`agy -p`) or 'app' (the desktop app). Looked up once per
+ * host process (a process scan is slow) and remembered on the session's entry.
+ */
+function agyDisplayMode(id, pid) {
+  const a = getAgent(id);
+  if (a?.displayMode && a.displayModePid === pid) return a.displayMode;
+  const name = processName(pid) || '';
+  if (!name) return 'cli'; // scan failed: assume the common case, don't remember it
+  const cmd = commandLineOf(pid) || '';
+  const mode = !/^agy(\.exe)?$/i.test(name) ? 'app' : /(^|\s)(-p|--print)(?=\s|=|$)/.test(cmd) ? 'print' : 'cli';
+  if (a) register({ harness: 'antigravity', sessionId: a.sessionId, displayMode: mode, displayModePid: pid });
+  return mode;
+}
+
 /** "📨 crosstalk · message from x@claude: text" → bold markdown, with the text escaped. */
 function toMarkdown(line) {
   const m = /^📨 crosstalk · (message from (\S+)( in \S+)?( \(quiet\))?: )?([\s\S]*)$/.exec(line);
@@ -106,14 +122,21 @@ export async function agyHook() {
   if (ev === 'PreInvocation') {
     const msgs = claim(id);
     // agy's UI shows nothing for an agentapi message or a plain systemMessage
-    // step. metadata.user_markdown (see agy's bundled hooks.md) is rendered to
-    // the user inline and never read by the model, so each arrival gets a
-    // visible line. (Not errorMessage: that marks the turn as errored and makes
-    // `agy -p` exit non-zero.)
-    const show = (line) => ({ systemMessage: { systemMessage: '', metadata: { user_markdown: toMarkdown(line) } } });
+    // step, so each arrival gets a visible line, never read by the model:
+    // - interactive agy CLI: an errorMessage step (the only kind its TUI shows;
+    //   red). metadata.user_markdown is documented but the CLI ignores it.
+    // - `agy -p`: nothing (errorMessage would make it exit non-zero, and
+    //   nobody is watching).
+    // - the desktop app: metadata.user_markdown, rendered inline.
+    const mode = agyDisplayMode(id, pid);
+    const notices = takeNotices(id);
+    const show = (line) => (mode === 'cli' ? [{ errorMessage: { userMessage: line } }]
+      : mode === 'app' ? [{ systemMessage: { systemMessage: '', metadata: { user_markdown: toMarkdown(line) } } }] : []);
     const steps = [
-      ...takeNotices(id).map(show),
-      ...msgs.map((m) => ({ systemMessage: { systemMessage: render(m), metadata: { user_markdown: toMarkdown(noticeLine(m)) } } })),
+      ...notices.flatMap(show),
+      ...msgs.flatMap(noticeLine).flatMap((line, i) => mode === 'app'
+        ? [{ systemMessage: { systemMessage: render(msgs[i]), metadata: { user_markdown: toMarkdown(line) } } }]
+        : [...show(line), { systemMessage: { systemMessage: render(msgs[i]) } }]),
     ];
     for (const m of msgs) markDelivered(id, m, 'agy-hook');
     if (msgs.length) log('delivered', msgs.map((m) => m.id).join(','), '-> agy via PreInvocation hook');
