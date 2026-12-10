@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.4
+- **You can see when a message arrives, in every harness.** Each arrival shows a line like `📨 crosstalk · message from x@claude: first words…`:
+  - **Antigravity:** its UI showed nothing for an incoming message. Now its `PreInvocation` hook adds a display-only step (`errorMessage`, shown in red, never sent to the model) for every message, including ones delivered through `agentapi`. Verified live.
+  - **Codex:** the hooks add a `systemMessage` notice for messages that arrive through `codex queue` and for mail they inject.
+  - **OpenCode:** a toast in the TUI for each delivery.
+
 ## 0.8.3
 - **Claude Code shows incoming crosstalk messages.** They now arrive in the shape Claude Code's own SendMessage uses (a single `<cross-session-message from-name="...">` block), so the VS Code panel shows a collapsible "Message from @sender: ..." row with the full message, like native peer messages. Before, it showed nothing for them. The text comes first, so it becomes the row's preview; crosstalk's ids and reply instructions follow inside the block. Message bodies can't open or close the block.
 
