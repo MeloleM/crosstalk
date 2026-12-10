@@ -126,8 +126,18 @@ export function addressableAgents() {
     const threads = all.filter((a) => a.harness === ad.id && !a.provisional);
     if (!threads.length) continue;
     const idle = (a) => Date.now() - (a.lastActiveAt || a.updatedAt || 0);
-    const live = ad.liveSessions ? ad.liveSessions() : null;
+    let live = ad.liveSessions ? ad.liveSessions() : null;
     if (live) {
+      // A closed window's thread stays loaded for a few minutes. When the host
+      // gives recency (a Map of id -> details), N open windows mean the N most
+      // recently active window threads; subagent threads are never a window's.
+      if (live instanceof Map) {
+        const recency = (d) => Math.max(Number(d.recencyAt) || 0, Number(d.updatedAt) || 0, Number(d.createdAt) || 0);
+        const own = [...live].filter(([, d]) => !d.parentThreadId && !d.ephemeral).sort((x, y) => recency(y[1]) - recency(x[1]));
+        procs = procs || harnessProcesses();
+        const windows = procs.filter((p) => p.harness === ad.id && p.role === 'tui').length;
+        live = new Set((windows > 0 && own.length > windows ? own.slice(0, windows) : own).map(([id]) => id));
+      }
       for (const a of threads) {
         if (live.has(a.sessionId) || idle(a) < JUST_ACTIVE_MS) continue;
         leftover.add(a.id);

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.8
+- **Codex after a restart:** a closed window's thread stays loaded in the Codex daemon for a few minutes, so `folder@codex` could still point at it right after you restarted Codex. crosstalk now reads each loaded thread's metadata from the daemon (`thread/read`, metadata only) and, with N Codex windows open, treats only the N most recently active window threads as live. Subagent threads never count as windows, and a failed process scan hides nothing.
+
 ## 0.8.7
 - **Antigravity shows the whole message.** The agy CLI draws the arrival notice as plain text that can't be expanded (Ctrl+O does nothing there), so the notice now carries the full message: a header line, then the text, indented, with its line breaks. Text over about 4,000 characters ends with a pointer to `crosstalk show <id>`.
 - **`crosstalk show <message id>`** prints a message in full, with sender, recipient and reply status. Messages are kept for 7 days.

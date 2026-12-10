@@ -4,9 +4,11 @@
 // Run as its own process (the adapter calls it with spawnSync, because listing
 // and resolving are synchronous). It talks to the running daemon through
 // `codex app-server proxy`, which relays stdio to the daemon's control socket:
-// a WebSocket carrying JSON-RPC. Read-only: initialize + thread/loaded/list.
-// A thread stays loaded while a window has it open; a closed window's thread
-// is unloaded, which is what tells a live thread from a leftover one.
+// a WebSocket carrying JSON-RPC. Read-only: initialize, thread/loaded/list, and
+// a metadata-only thread/read per loaded thread (recency, sub-thread or not).
+// A thread stays loaded while a window has it open. A closed window's thread is
+// unloaded too, but only after a few minutes, so recency (from thread/read)
+// tells the current threads from the ones about to go.
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { findCodex } from './codex.js';
@@ -39,6 +41,8 @@ function start(codex) {
   const send = (o) => child.stdin.write(frame(JSON.stringify(o)));
 
   const threads = [];
+  const details = {};
+  const READ_BASE = 1000;
   let buf = Buffer.alloc(0);
   let upgraded = false;
   child.stdout.on('data', (d) => {
@@ -68,11 +72,24 @@ function start(codex) {
         if (m.error) return done({ ok: false, error: JSON.stringify(m.error) });
         send({ method: 'initialized' });
         send({ id: 2, method: 'thread/loaded/list', params: {} });
-      } else if (typeof m.id === 'number' && m.id >= 2) {
+      } else if (typeof m.id === 'number' && m.id >= 2 && m.id < READ_BASE) {
         if (m.error || !m.result || !Array.isArray(m.result.data)) return done({ ok: false, error: JSON.stringify(m.error || m.result) });
         threads.push(...m.result.data);
-        if (m.result.nextCursor && m.id < 50) send({ id: m.id + 1, method: 'thread/loaded/list', params: { cursor: m.result.nextCursor } });
-        else return done({ ok: true, threads });
+        if (m.result.nextCursor && m.id < 50) { send({ id: m.id + 1, method: 'thread/loaded/list', params: { cursor: m.result.nextCursor } }); continue; }
+        // A thread stays loaded for a while after its window closes, so read
+        // each one's metadata: how recently it was active, and whether it is a
+        // sub-thread (a subagent's) rather than a window's conversation.
+        if (!threads.length) return done({ ok: true, threads, details: {} });
+        threads.forEach((threadId, i) => send({ id: READ_BASE + i, method: 'thread/read', params: { threadId, includeTurns: false } }));
+      } else if (typeof m.id === 'number' && m.id >= READ_BASE) {
+        const t = m.result && m.result.thread;
+        const id = threads[m.id - READ_BASE];
+        if (id) details[id] = t ? {
+          createdAt: t.createdAt ?? null, updatedAt: t.updatedAt ?? null, recencyAt: t.recencyAt ?? null,
+          parentThreadId: t.parentThreadId ?? null, ephemeral: Boolean(t.ephemeral), cwd: t.cwd ?? null,
+          status: t.status && t.status.type ? t.status.type : null,
+        } : { error: true };
+        if (Object.keys(details).length === threads.length) return done({ ok: true, threads, details });
       }
     }
   });

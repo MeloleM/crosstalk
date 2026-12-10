@@ -57,9 +57,10 @@ const LOADED_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'c
 let loadedCache = { at: 0, ids: null };
 
 /**
- * Thread ids the daemon has loaded (open in a window, or running) as a Set, or
- * null when it can't be asked (no codex CLI, no daemon, a timeout). Cached for
- * a few seconds; CROSSTALK_CODEX_LOADED=0 turns the query off (tests).
+ * Threads the daemon has loaded, as a Map of thread id -> details (recency in
+ * seconds, parentThreadId for a subagent's thread, ...), or null when it can't
+ * be asked (no codex CLI, no daemon, a timeout). Cached for a few seconds;
+ * CROSSTALK_CODEX_LOADED=0 turns the query off (tests).
  */
 export function loadedThreads({ maxAgeMs = 5000 } = {}) {
   if (process.env.CROSSTALK_CODEX_LOADED === '0') return null;
@@ -68,7 +69,7 @@ export function loadedThreads({ maxAgeMs = 5000 } = {}) {
   const r = spawnSync(process.execPath, [LOADED_SCRIPT], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
   try {
     const j = JSON.parse(r.stdout || '');
-    if (j.ok && Array.isArray(j.threads)) ids = new Set(j.threads);
+    if (j.ok && Array.isArray(j.threads)) ids = new Map(j.threads.map((t) => [t, (j.details && j.details[t]) || {}]));
   } catch {}
   loadedCache = { at: Date.now(), ids };
   return ids;

@@ -96,3 +96,22 @@ test('an alias two sessions share is reported as ambiguous, not guessed', () => 
   assert.ok(r.error, 'ambiguous');
   assert.match(r.error, new RegExp(`${x.id}.*${y.id}|${y.id}.*${x.id}`));
 });
+
+test('a closed window\'s thread that is still loaded loses to the newer one (one window open)', () => {
+  const now = Math.floor(Date.now() / 1000);
+  const host = { scanSees: true, answers: true, live: null };
+  fakeHarness('recent', 'rc', host);
+  const old = thread('recent', 'r-old', '/w/recent', 60 * 24); // yesterday's window, still loaded for a few minutes
+  const cur = thread('recent', 'r-cur', '/w/recent', 0);
+  const sub = thread('recent', 'r-sub', '/w/recent', 0); // a subagent's thread, never a window's
+  host.live = new Map([
+    ['r-old', { createdAt: now - 86400, updatedAt: now - 86000, recencyAt: now - 86000 }],
+    ['r-cur', { createdAt: now - 5, updatedAt: now - 5 }],
+    ['r-sub', { createdAt: now, updatedAt: now, parentThreadId: 'r-cur' }],
+  ]);
+  const ids = addressableAgents().filter((a) => a.harness === 'recent').map((a) => a.id);
+  assert.ok(ids.includes(cur.id), 'the open window\'s thread is reachable');
+  assert.ok(!ids.includes(old.id), 'the stale loaded thread is not');
+  assert.ok(ids.includes(sub.id), 'active in the last minute: kept until its host forgets it');
+  host.scanSees = false;
+});
