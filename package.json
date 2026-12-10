@@ -18,7 +18,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/core.test.js test/channels.test.js test/protocol.test.js test/conformance.test.js test/opencode-plugin.test.js test/shared-host.test.js"
+    "test": "node --test test/core.test.js test/channels.test.js test/protocol.test.js test/conformance.test.js test/opencode-plugin.test.js test/shared-host.test.js test/opencode-plugin-v2.test.js test/opencode-install.test.js"
   },
   "keywords": [
     "mcp",

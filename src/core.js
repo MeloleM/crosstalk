@@ -186,6 +186,14 @@ export function addressableAgents() {
 const STALE_CONVERSATION_MS = 30 * 60e3;
 
 /**
+ * Same harness and same host. OpenCode 2's shared server hosts every open folder
+ * in one process, so there the folder (opencodeLocation) is part of the host.
+ */
+function sameHost(a, b) {
+  return a.harness === b.harness && a.pid === b.pid && (a.opencodeLocation ?? null) === (b.opencodeLocation ?? null);
+}
+
+/**
  * The sessions list_agents shows: the addressable ones, minus a provisional
  * identity (registered before a hook told us the real session id) once the real
  * one exists for the same host process. The provisional stays addressable in
@@ -193,7 +201,7 @@ const STALE_CONVERSATION_MS = 30 * 60e3;
  */
 export function visibleAgents() {
   const agents = addressableAgents();
-  return agents.filter((a) => !a.provisional || !agents.some((b) => !b.provisional && b.harness === a.harness && b.pid === a.pid));
+  return agents.filter((a) => !a.provisional || !agents.some((b) => !b.provisional && sameHost(a, b)));
 }
 
 export function listAgents({ self, includeUnmanaged = false } = {}) {
@@ -400,7 +408,7 @@ async function deliverTo(target, msg, waitSeconds) {
   // A provisional identity can be adopted by the real session between resolve
   // and enqueue; follow it so the message isn't stranded in the old inbox.
   if (target.provisional && !getAgent(target.id)) {
-    const real = liveAgents().find((a) => !a.provisional && a.harness === target.harness && a.pid === target.pid);
+    const real = liveAgents().find((a) => !a.provisional && sameHost(a, target));
     if (real) { moveAgentState(target.id, real.id); target = real; }
   }
   const state = () => {

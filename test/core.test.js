@@ -492,3 +492,13 @@ test('a rung Codex window gets its mail in the doorbell prompt itself (no second
   assert.equal(store.receipt(m.id, prov.id)?.state, 'delivered', 'receipt where the sender is watching');
   assert.equal(registry.getAgent(prov.id), null, 'the window identity was adopted by its thread');
 });
+
+test('OpenCode 2 shared server: one folder\'s session does not hide another folder\'s provisional identity', async () => {
+  const { visibleAgents } = await import('../src/core.js');
+  const provA = registry.register({ id: registry.makeId('opencode', 'pidX-aaaa'), harness: 'opencode', sessionId: 'pidX-aaaa', pid: alive, cwd: '/w/a', provisional: true, opencodeLocation: '/w/a' });
+  const provB = registry.register({ id: registry.makeId('opencode', 'pidX-bbbb'), harness: 'opencode', sessionId: 'pidX-bbbb', pid: alive, cwd: '/w/b', provisional: true, opencodeLocation: '/w/b' });
+  registry.register({ harness: 'opencode', sessionId: 'ses_folderA1', pid: alive, cwd: '/w/a', opencodeLocation: '/w/a' });
+  const ids = visibleAgents().map((a) => a.id);
+  assert.ok(!ids.includes(provA.id), 'folder A has a session: its provisional identity is hidden');
+  assert.ok(ids.includes(provB.id), 'folder B has none yet: its provisional identity stays listed');
+});

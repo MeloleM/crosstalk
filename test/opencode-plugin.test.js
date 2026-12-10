@@ -1,5 +1,5 @@
-// The OpenCode plugin against a fake SDK client: quiet mail must never start a
-// turn on its own, and must ride along in the same prompt as the next wake
+// The OpenCode 1.x plugin against a fake SDK client: quiet mail must never start
+// a turn on its own, and must ride along in the same prompt as the next wake
 // message, both before the first session exists (TUI prompt box) and after.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ process.env.CROSSTALK_DOORBELL = '0';
 process.env.CROSSTALK_CODEX_LOADED = '0'; // never query a real Codex daemon from tests
 const store = await import('../src/store.js');
 const registry = await import('../src/registry.js');
-const { CrosstalkPlugin } = await import('../src/opencode-plugin.js');
+const { CrosstalkPlugin, default: entry } = await import('../src/opencode-plugin.js');
 
 after(() => CrosstalkPlugin.stopAll());
 
@@ -103,6 +103,17 @@ test('busy session: quiet mail goes in between steps', async () => {
   assert.match(prompts[0].texts[0], /QUIET-THREE/);
 });
 
+test('one module, both entry points: the object form (server) for 1.18.29+, CrosstalkPlugin for older 1.x, never both at once', async () => {
+  assert.equal(entry.id, 'crosstalk');
+  assert.equal(typeof entry.server, 'function');
+  assert.equal(typeof entry.setup, 'function', 'the OpenCode 2 entry point');
+  assert.ok(!('tui' in entry), 'OpenCode 1.x rejects an object with both server() and tui()');
+  // Same folder, second entry point (as if 1.x called both): no second receiver.
+  const again = await entry.server({ client, directory: dir });
+  assert.deepEqual(again, {}, 'no second set of hooks');
+  assert.equal(typeof hooks.dispose, 'function', 'the first copy can be disposed');
+});
+
 test('a failed batch backs off as a whole instead of retrying the rest at once', async () => {
   await hooks.event({ event: { type: 'session.status', properties: { sessionID: 'ses_test1', status: { type: 'idle' } } } });
   const id = registry.makeId('opencode', 'ses_test1');
@@ -118,4 +129,11 @@ test('a failed batch backs off as a whole instead of retrying the rest at once',
   assert.ok(!b.attempts, 'not against the rest');
   for (const m of [a, b]) assert.ok(m.notBefore >= before + 1500, 'both wait out the backoff');
   failPrompts = false;
+});
+
+test('after OpenCode disposes the plugin, the folder can start a receiver again', async () => {
+  await hooks.dispose();
+  const fresh = await CrosstalkPlugin({ client, directory: dir });
+  assert.equal(typeof fresh.event, 'function', 'a new receiver, not the "already running" no-op');
+  await fresh.dispose();
 });

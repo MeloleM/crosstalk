@@ -33,7 +33,14 @@ export function detectSelf() {
   // process (subagents, or Codex threads on one daemon): take the busiest-recent.
   // Only sessions of OUR host process: borrowing another process's session would
   // let this server read someone else's inbox. No match means provisional.
-  const mine = liveAgents().filter((a) => a.harness === host.harness && a.pid === host.pid);
+  let mine = liveAgents().filter((a) => a.harness === host.harness && a.pid === host.pid);
+  // OpenCode 2's shared server hosts every open folder in one process: only this
+  // folder's sessions are ours (the MCP server runs in the folder it serves).
+  if (mine.some((a) => a.opencodeLocation)) {
+    const here = path.resolve(process.cwd());
+    const same = (p) => (process.platform === 'win32' ? p.toLowerCase() === here.toLowerCase() : p === here);
+    mine = mine.filter((a) => a.opencodeLocation && same(String(a.opencodeLocation).split('#')[0]));
+  }
   const entry = mine.sort((a, b) => (b.lastActiveAt || b.updatedAt || 0) - (a.lastActiveAt || a.updatedAt || 0))[0];
   return { harness: host.harness, pid: host.pid, cwd: entry?.cwd || process.cwd(), sessionId: entry?.sessionId, entry };
 }
