@@ -6,6 +6,7 @@ import { agyHook, codexHook, agyAttach } from '../src/hooks.js';
 import { runAgySidecar } from '../src/sidecar.js';
 import { install, uninstall, installedState } from '../src/install.js';
 import { listAgents, formatList, sendMessage, channelAction } from '../src/core.js';
+import { getMessage } from '../src/threads.js';
 import { typeIntoConsole } from '../src/deliver.js';
 import { HOME, log } from '../src/store.js';
 import { VERSION } from '../src/version.js';
@@ -27,6 +28,7 @@ const HELP = `crosstalk — message AI coding-agent sessions across harnesses
         [--reply-to <id>] [--no-reply] [--file <path>]...
   crosstalk channels               list rooms
   crosstalk history <#room> [--limit N]
+  crosstalk show <message id>      print a message in full
   crosstalk poke <pid> <message>   type a message into a console window (Windows fallback)
   crosstalk doctor                 show install state and diagnostics
 
@@ -65,6 +67,15 @@ async function main() {
       const [room] = positional();
       if (!room) throw new Error('usage: crosstalk history <#room> [--limit N]');
       return console.log(channelAction({ self: { id: 'cli' }, action: 'history', name: room, limit: Number(opt('limit')) || 20 }));
+    }
+    case 'show': {
+      const [id] = positional();
+      if (!id) throw new Error('usage: crosstalk show <message id>');
+      const m = getMessage(id);
+      if (!m) throw new Error(`no message ${id} (messages are kept for 7 days)`);
+      const to = Array.isArray(m.to) ? m.to.join(', ') : m.to;
+      console.log(`${m.id}  ${new Date(m.ts).toISOString()}\nfrom: ${m.from?.name || '?'}${m.from?.harness ? ` (${m.from.harness})` : ''}\nto:   ${to || '?'}${m.replyTo ? `\nreply to: ${m.replyTo}` : ''}${m.expectsReply ? `\nexpects reply: ${m.expectsReply}` : ''}\n`);
+      return console.log(m.text ?? '(text not stored: sent by an older crosstalk)');
     }
     case 'poke': {
       const [pid, ...words] = positional();

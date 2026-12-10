@@ -7,7 +7,7 @@ import { liveAgents, resolve, register, getAgent, moveAgentState, makeId, forget
 import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
 import { harnessProcesses, isAlive, processName } from './proc.js';
-import { render, noticeLine, typeIntoConsole } from './deliver.js';
+import { render, noticeLine, noticeFull, typeIntoConsole } from './deliver.js';
 import { ADAPTERS, adapterFor, harnessLabel } from './adapters/index.js';
 import { installedVersion, compareVersions } from './version.js';
 
@@ -29,7 +29,7 @@ function directPath(ad, a, ctx) {
 function adapterCtx() {
   return { isAlive, readSecret, processName, render, doorbellEnabled: doorbellEnabled(),
     /** Leave a one-line "message arrived" notice that the session's own hook shows the user. */
-    notice: (agentId, msg) => addNotice(agentId, noticeLine(msg)),
+    notice: (agentId, msg) => addNotice(agentId, noticeFull(msg)),
     dropNotice };
 }
 /** What an adapter may change when a delivery fails (see onDeliverError). */

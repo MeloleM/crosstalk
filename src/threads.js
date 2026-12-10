@@ -17,6 +17,8 @@ export function recordMessage(msg) {
   writeJsonAtomic(path.join(MSG_DIR, `${safeId(msg.id)}.json`), {
     id: msg.id, thread: msg.thread, hop: msg.hop || 0, replyTo: msg.replyTo || null,
     from: msg.from, to: msg.to, channel: msg.channel || null, ts: msg.ts,
+    kind: msg.kind || null, expectsReply: msg.expectsReply || null, priority: msg.priority || null,
+    text: msg.text, files: msg.files || undefined, // for `crosstalk show <id>`; pruned after 7 days
   });
   if (Math.random() < 0.05) prune(MSG_DIR, 7);
 }

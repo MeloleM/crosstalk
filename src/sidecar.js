@@ -5,7 +5,7 @@
 import { liveAgents, register } from './registry.js';
 import { addNotice, dropNotice, claim, requeue, watchInboxes, log, markDelivered } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
-import { render, noticeLine } from './deliver.js';
+import { render, noticeFull } from './deliver.js';
 import { sendToAntigravity, agentapiAvailable } from './adapters/antigravity.js';
 
 export async function runAgySidecar() {
@@ -30,7 +30,7 @@ export async function runAgySidecar() {
         }
         for (const m of claim(a.id)) {
           try {
-            const notice = addNotice(a.id, noticeLine(m)); // before the send: agy may start the turn first
+            const notice = addNotice(a.id, noticeFull(m)); // before the send: agy may start the turn first
             try { await sendToAntigravity(a.sessionId, render(m), `crosstalk: message from ${m.from.name}`); }
             catch (e) { dropNotice(notice); throw e; }
             markDelivered(a.id, m, 'agy-sidecar');

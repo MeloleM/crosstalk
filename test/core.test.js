@@ -429,7 +429,7 @@ test('arrivals are visible: notice lines, agy PreInvocation display steps, codex
   store.enqueue(cliId, { ...msg, id: 'msg-vis003-abcdef', text: 'cli window mail' });
   const cli = hook('agy', { hookEventName: 'PreInvocation', conversationId: conv2, cwd: '/w/vis', invocationNum: 1 });
   assert.deepEqual(cli.injectSteps.map((x) => Object.keys(x)[0]), ['errorMessage', 'systemMessage']);
-  assert.match(cli.injectSteps[0].errorMessage.userMessage, /^📨 crosstalk · message from proj@claude: cli window mail/);
+  assert.equal(cli.injectSteps[0].errorMessage.userMessage, '📨 crosstalk · message from proj@claude:\ncli window mail', 'the whole message, not a one-line preview: the agy CLI can\'t expand it');
   // `agy -p`: nothing visible (errorMessage would fail the run), just the message.
   registry.register({ harness: 'antigravity', sessionId: conv2, displayMode: 'print' });
   store.enqueue(cliId, { ...msg, id: 'msg-vis004-abcdef', text: 'print mode mail' });
@@ -456,4 +456,22 @@ test('agentapi delivery leaves its notice before sending, and takes it back if t
   store.addNotice('agy-notice-test', 'left over');
   registry.forget('agy-notice-test');
   assert.deepEqual(store.takeNotices('agy-notice-test'), [], 'forget() clears notices');
+});
+
+test('agy CLI notices carry the whole message; very long ones point to crosstalk show', async () => {
+  const { noticeFull } = await import('../src/deliver.js');
+  const long = 'x'.repeat(5000);
+  const n = noticeFull({ id: 'msg-long01-abcdef', from: { name: 'a@claude' }, text: `line one\nline two\n${long}` });
+  assert.match(n, /^📨 crosstalk · message from a@claude:\nline one\nline two\nx+/);
+  assert.match(n, /… \(\d+ more characters; full text: crosstalk show msg-long01-abcdef\)$/);
+  assert.ok(n.length < 4200);
+  // `crosstalk show` prints any recorded message in full.
+  const q = registry.register({ harness: 'opencode', sessionId: 'ses_show0001', pid: alive, cwd: '/w/show', status: 'busy' });
+  const r = await sendMessage({ from: me, to: q.name, text: `full text ${long}`, waitSeconds: 0 });
+  const { spawnSync } = await import('node:child_process');
+  const out = spawnSync(process.execPath, [path.resolve('bin/crosstalk.js'), 'show', r.msgId], { encoding: 'utf8', env: process.env });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, new RegExp(`^${r.msgId}`));
+  assert.ok(out.stdout.includes(`full text ${long}`), 'the complete text');
+  store.claim(q.id, { includeQuiet: true });
 });

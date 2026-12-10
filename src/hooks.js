@@ -7,7 +7,7 @@ import { register, getAgent, forget, makeId, adoptProvisional, adoptById, liveAg
 import { fireWatchers } from './threads.js';
 import { addNotice, takeNotices, claim, log, markDelivered, writeSecret } from './store.js';
 import { findHarnessAncestor, isAlive, processName, commandLineOf } from './proc.js';
-import { render, noticeLine, noticeFromEnvelope } from './deliver.js';
+import { render, noticeLine, noticeFull, noticeFromEnvelope } from './deliver.js';
 
 // Some harnesses (Codex) leave stdin open after writing the payload, so stop
 // reading as soon as a complete JSON object has arrived instead of waiting for EOF.
@@ -96,7 +96,7 @@ function agyDisplayMode(id, pid) {
 
 /** "📨 crosstalk · message from x@claude: text" → bold markdown, with the text escaped. */
 function toMarkdown(line) {
-  const m = /^📨 crosstalk · (message from (\S+)( in \S+)?( \(quiet\))?: )?([\s\S]*)$/.exec(line);
+  const m = /^📨 crosstalk · (message from (\S+)( in \S+)?( \(quiet\))?:[ \n])?([\s\S]*)$/.exec(line);
   const esc = (s) => String(s).replace(/([\\`*_[\]<>#|~])/g, '\\$1');
   if (!m) return `📨 **crosstalk** · ${esc(line)}`;
   if (!m[1]) return `📨 **crosstalk** · ${esc(m[5])}`;
@@ -134,7 +134,7 @@ export async function agyHook() {
       : mode === 'app' ? [{ systemMessage: { systemMessage: '', metadata: { user_markdown: toMarkdown(line) } } }] : []);
     const steps = [
       ...notices.flatMap(show),
-      ...msgs.flatMap(noticeLine).flatMap((line, i) => mode === 'app'
+      ...msgs.map((m) => noticeFull(m)).flatMap((line, i) => mode === 'app'
         ? [{ systemMessage: { systemMessage: render(msgs[i]), metadata: { user_markdown: toMarkdown(line) } } }]
         : [...show(line), { systemMessage: { systemMessage: render(msgs[i]) } }]),
     ];
@@ -159,7 +159,7 @@ export async function agyHook() {
     const msgs = !reason || reason === 'NO_TOOL_CALL' ? claim(id, { includeQuiet: false }) : [];
     if (msgs.length) {
       register({ harness: 'antigravity', sessionId: conv, status: 'busy' });
-      for (const m of msgs) { markDelivered(id, m, 'agy-hook'); addNotice(id, noticeLine(m)); } // shown by the next PreInvocation
+      for (const m of msgs) { markDelivered(id, m, 'agy-hook'); addNotice(id, noticeFull(m)); } // shown by the next PreInvocation
       log('delivered', msgs.map((m) => m.id).join(','), '-> agy via Stop hook');
       return out({ decision: 'continue', reason: msgs.map(render).join('\n\n') });
     }

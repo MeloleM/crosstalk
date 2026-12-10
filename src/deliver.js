@@ -44,6 +44,20 @@ export function noticeLine(msg) {
   return `📨 crosstalk · message from ${who}${msg.priority === 'quiet' ? ' (quiet)' : ''}: ${one(msg.text, 160)}`;
 }
 
+/**
+ * The whole message for the user, for harnesses where the notice is their only
+ * view of it (the agy CLI draws it as plain text: no expanding, no Ctrl+O).
+ * A header line, then the text; very long text is cut with a pointer to
+ * `crosstalk show <id>`.
+ */
+export function noticeFull(msg, { max = 4000 } = {}) {
+  const head = noticeLine({ ...msg, text: '' }).replace(/: $/, '');
+  if (msg.kind === 'event') return noticeLine(msg);
+  let body = String(msg.text ?? '').replace(/\r\n/g, '\n').trim();
+  if (body.length > max) body = `${body.slice(0, max)}\n… (${body.length - max} more characters; full text: crosstalk show ${msg.id})`;
+  return `${head}:\n${body}`;
+}
+
 /** The notice line for a prompt that arrived as a raw crosstalk envelope (Codex's `codex queue`), or null. */
 export function noticeFromEnvelope(text) {
   // Only a prompt that IS a crosstalk delivery: the envelope at the very start,
