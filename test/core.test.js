@@ -475,3 +475,20 @@ test('agy CLI notices carry the whole message; very long ones point to crosstalk
   assert.ok(out.stdout.includes(`full text ${long}`), 'the complete text');
   store.claim(q.id, { includeQuiet: true });
 });
+
+test('a rung Codex window gets its mail in the doorbell prompt itself (no second turn)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const prov = registry.register({ id: registry.makeId('codex', 'tui99001'), harness: 'codex', sessionId: 'tui99001', pid: process.ppid, provisional: true, status: 'idle', name: 'codex-window-99001' });
+  const m = { id: 'msg-ring01-abcdef', ts: Date.now(), from: { id: 'claude-x', name: 'proj@claude', harness: 'claude' }, text: 'roll call', expectsReply: 'once' };
+  store.enqueue(prov.id, m);
+  const token = prov.id.split('-').pop();
+  const r = spawnSync(process.execPath, [path.resolve('bin/crosstalk.js'), 'hook', 'codex'], {
+    input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: '01a2feed-0000-7000-8000-0000000ring1', cwd: '/w/ring', prompt: `crosstalk: read mail [${token}]` }),
+    encoding: 'utf8', env: process.env, timeout: 20000,
+  });
+  const o = JSON.parse(r.stdout || '{}');
+  assert.match(o.hookSpecificOutput?.additionalContext || '', /roll call/, 'the message rides in the doorbell prompt');
+  assert.match(o.systemMessage || '', /message from proj@claude: roll call/, 'with its visible line');
+  assert.equal(store.receipt(m.id, prov.id)?.state, 'delivered', 'receipt where the sender is watching');
+  assert.equal(registry.getAgent(prov.id), null, 'the window identity was adopted by its thread');
+});

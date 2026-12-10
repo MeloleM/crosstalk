@@ -191,24 +191,32 @@ export async function codexHook() {
   // token ("crosstalk: read mail [abcdef0123]"), so hand its mail to this thread.
   const prompt = String(input.prompt || input.user_prompt || input.message || '');
   const tok = prompt.match(/crosstalk: read mail \[([0-9a-f]{10})\]/);
-  if (tok) adoptById(`codex-${tok[1]}`, id);
-  else if (isNew) {
+  let provId = tok ? `codex-${tok[1]}` : null;
+  if (!provId && isNew) {
     // Fallback if the payload carries no prompt: the most recently rung window.
     const rung = liveAgents().filter((a) => a.harness === 'codex' && a.provisional && a.doorbellAt && Date.now() - a.doorbellAt < 90000)
       .sort((a, b) => b.doorbellAt - a.doorbellAt)[0];
-    if (rung) adoptById(rung.id, id);
+    provId = rung?.id || null;
   }
+  // The rung window's waiting mail goes into THIS prompt. Take it before the
+  // hand-over: once it sits in the thread's own inbox, crosstalk's Codex pump
+  // can grab it first and send it with `codex queue`, costing a second turn
+  // while the doorbell turn finds nothing.
+  const early = provId && ev === 'UserPromptSubmit' ? claim(provId).map((m) => ({ m, from: provId })) : [];
+  if (provId) adoptById(provId, id);
 
   if (ev === 'UserPromptSubmit') {
     // The user (or a doorbell) just started a turn: hand over everything waiting,
     // quiet mail included, as extra context for this prompt (no extra turn).
-    const msgs = claim(id);
+    const own = claim(id).map((m) => ({ m, from: id }));
+    const all = [...early, ...own];
+    const msgs = all.map((x) => x.m);
     // A prompt that is itself a crosstalk message (delivered by `codex queue`)
     // and mail handed over as extra context both get a visible line for the user.
     const shown = [noticeFromEnvelope(prompt), ...msgs.map(noticeLine)].filter(Boolean);
     const visible = shown.length ? { systemMessage: shown.join('\n') } : {};
     if (msgs.length) {
-      for (const m of msgs) markDelivered(id, m, 'codex-prompt-hook');
+      for (const { m, from } of all) markDelivered(from, m, 'codex-prompt-hook'); // receipts where the sender looks
       log('delivered', msgs.map((m) => m.id).join(','), '-> codex via UserPromptSubmit hook');
       return out({ ...visible, hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: msgs.map(render).join('\n\n') } });
     }
