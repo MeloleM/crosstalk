@@ -5,7 +5,7 @@
 import { register, liveAgents, forget, makeId, getAgent, adoptProvisional } from './registry.js';
 import { fireWatchers } from './threads.js';
 import { claim, requeueBatch, watchInboxes, log, markDelivered } from './store.js';
-import { render } from './deliver.js';
+import { render, noticeLine } from './deliver.js';
 import { VERSION } from './version.js';
 
 const stoppers = new Set();
@@ -73,6 +73,21 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
     return 'opencode promptAsync';
   }
 
+  // A toast in the TUI for each delivery, so the user sees that mail arrived
+  // (the message itself is in the conversation). Best effort, like showSession.
+  async function toast(msgs) {
+    const message = msgs.map(noticeLine).join('\n');
+    const tries = [
+      () => client.tui?.showToast?.({ body: { title: 'crosstalk', message, variant: 'info' } }),
+      () => client.tui?.publish?.({ body: { type: 'tui.toast.show', properties: { title: 'crosstalk', message, variant: 'info', duration: 8000 } } }),
+    ];
+    for (const call of tries) {
+      try { const r = await call(); if (r === undefined) continue; check(r, 'toast'); return true; } catch {}
+    }
+    log('opencode: could not show a toast');
+    return false;
+  }
+
   // Switch the TUI to a session. The SDK client handed to plugins differs by
   // OpenCode version, so try what exists: tui.selectSession (newer clients), the
   // tui.session.select event the TUI listens for, then the server route itself
@@ -114,6 +129,7 @@ export const CrosstalkPlugin = async ({ client, directory }) => {
         try {
           const via = await deliver(a, msgs);
           for (const m of msgs) markDelivered(a.id, m, via);
+          await toast(msgs);
           log('delivered', msgs.map((m) => m.id).join(','), '->', a.name, 'via', via);
         } catch (e) {
           log('opencode delivery failed', msgs.map((m) => m.id).join(','), e.message);

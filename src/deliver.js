@@ -34,6 +34,26 @@ export function render(msg) {
 }
 
 /**
+ * One line for the user, shown by harnesses whose UI would otherwise not show
+ * that a message arrived: "📨 crosstalk · message from x@agy: first words…".
+ */
+export function noticeLine(msg) {
+  const one = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+  if (msg.kind === 'event') return `📨 crosstalk · ${one(msg.text, 160)}`;
+  const who = `${msg.from?.name || 'someone'}${msg.channel ? ` in ${msg.channel}` : ''}`;
+  return `📨 crosstalk · message from ${who}${msg.priority === 'quiet' ? ' (quiet)' : ''}: ${one(msg.text, 160)}`;
+}
+
+/** The notice line for a prompt that arrived as a raw crosstalk envelope (Codex's `codex queue`), or null. */
+export function noticeFromEnvelope(text) {
+  const m = /<crosstalk-message( [^>]*)>\n([\s\S]*?)\n<\/crosstalk-message>/.exec(String(text || ''));
+  if (!m) return null;
+  const at = (k) => (new RegExp(` ${k}="([^"]*)"`).exec(m[1]) || [])[1];
+  if (!at('from')) return null;
+  return noticeLine({ from: { name: at('from') }, channel: at('channel'), priority: at('priority'), text: m[2] });
+}
+
+/**
  * The same message, shaped the way Claude Code's own SendMessage delivers one:
  * a single <cross-session-message from-name="..."> block with nothing after
  * it. Claude Code's interface then shows it as a collapsible "Message from

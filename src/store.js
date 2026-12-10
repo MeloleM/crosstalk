@@ -283,3 +283,36 @@ export function watchInboxes(onReady, { pollMs = 1500, agentId } = {}) {
   kick();
   return () => { clearInterval(poll); try { watcher?.close(); } catch {} };
 }
+
+// ---------------------------------------------------------------- notices
+// One-line "you've got mail" notices for harnesses whose UI shows nothing when a
+// message is delivered straight into the session (Antigravity's agentapi). The
+// session's own hook picks them up and shows them to the user.
+const NOTICES_DIR = path.join(HOME, 'notices');
+let noticeSeq = 0;
+
+export function addNotice(agentId, line) {
+  try {
+    const dir = path.join(NOTICES_DIR, safeId(agentId));
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const seq = String(noticeSeq = (noticeSeq + 1) % 1e6).padStart(6, '0');
+    writeJsonAtomic(path.join(dir, `${Date.now()}-${process.pid}-${seq}.json`), { line: String(line), at: Date.now() });
+  } catch (e) { log('notice write failed', agentId, e.message); }
+}
+
+/** Take (and remove) an agent's pending notices, oldest first. Stale ones are dropped unseen. */
+export function takeNotices(agentId, { maxAgeMs = 15 * 60e3 } = {}) {
+  const dir = path.join(NOTICES_DIR, safeId(agentId));
+  let files;
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort(); } catch { return []; }
+  const lines = [];
+  for (const f of files) {
+    const src = path.join(dir, f);
+    const mine = `${src}.taken-${process.pid}`;
+    try { fs.renameSync(src, mine); } catch { continue; } // another hook took it
+    const n = readJson(mine);
+    try { fs.unlinkSync(mine); } catch {}
+    if (n && n.line && Date.now() - (n.at || 0) <= maxAgeMs) lines.push(n.line);
+  }
+  return lines;
+}

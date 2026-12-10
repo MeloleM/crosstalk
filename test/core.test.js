@@ -355,3 +355,36 @@ test('Claude delivery uses the shape Claude Code shows as "Message from @name"',
   const ev = renderForClaude({ id: 'evt-abc123-def456', ts: Date.now(), kind: 'event', event: { type: 'idle', agent: 'proj@agy' }, text: 'proj@agy finished its turn.', from: { name: 'crosstalk', harness: 'cli' } });
   assert.match(ev, /^<cross-session-message from-name="crosstalk">\nproj@agy finished its turn\./);
 });
+
+test('arrivals are visible: notice lines, agy PreInvocation display steps, codex systemMessage', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { noticeLine, noticeFromEnvelope, render } = await import('../src/deliver.js');
+  const msg = { id: 'msg-vis001-abcdef', ts: Date.now(), from: { id: 'claude-x', name: 'proj@claude', harness: 'claude' }, text: 'Please   review\nthe diff', expectsReply: 'once' };
+  assert.equal(noticeLine(msg), '📨 crosstalk · message from proj@claude: Please review the diff');
+  assert.equal(noticeLine({ ...msg, priority: 'quiet', channel: '#dev' }), '📨 crosstalk · message from proj@claude in #dev (quiet): Please review the diff');
+  assert.equal(noticeFromEnvelope(`hi\n${render(msg)}`), noticeLine(msg), 'a codex-queue prompt is recognised');
+  assert.equal(noticeFromEnvelope('just a normal prompt'), null);
+
+  const hook = (target, input) => {
+    const r = spawnSync(process.execPath, [path.resolve('bin/crosstalk.js'), 'hook', target], { input: JSON.stringify(input), encoding: 'utf8', env: process.env, timeout: 20000 });
+    return JSON.parse(r.stdout || '{}');
+  };
+  // Antigravity: an agentapi delivery left a notice; a hook-delivered message is waiting too.
+  const conv = 'feed0002-visible-test';
+  const agyId = registry.makeId('antigravity', conv);
+  store.addNotice(agyId, noticeLine({ ...msg, text: 'sent by agentapi' }));
+  store.enqueue(agyId, { ...msg, id: 'msg-vis002-abcdef', text: 'waiting in the inbox' });
+  const pre = hook('agy', { hookEventName: 'PreInvocation', conversationId: conv, cwd: '/w/vis', invocationNum: 1 });
+  const kinds = pre.injectSteps.map((s) => Object.keys(s)[0]);
+  assert.deepEqual(kinds.slice(0, 3), ['errorMessage', 'errorMessage', 'systemMessage'], 'visible lines first, then the message for the model');
+  assert.match(pre.injectSteps[0].errorMessage.userMessage, /sent by agentapi/);
+  assert.match(pre.injectSteps[1].errorMessage.userMessage, /waiting in the inbox/);
+  assert.deepEqual(store.takeNotices(agyId), [], 'notices are shown once');
+
+  // Codex: a prompt that arrived through `codex queue` gets a visible line.
+  const thread = '01a2feed-0000-7000-8000-00000000vis1';
+  const cx = hook('codex', { hook_event_name: 'UserPromptSubmit', session_id: thread, cwd: '/w/vis', prompt: render(msg) });
+  assert.equal(cx.systemMessage, noticeLine(msg));
+  const plain = hook('codex', { hook_event_name: 'UserPromptSubmit', session_id: thread, cwd: '/w/vis', prompt: 'fix the tests' });
+  assert.equal(plain.systemMessage, undefined, 'ordinary prompts stay quiet');
+});

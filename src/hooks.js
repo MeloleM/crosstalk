@@ -5,9 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { register, getAgent, forget, makeId, adoptProvisional, adoptById, liveAgents } from './registry.js';
 import { fireWatchers } from './threads.js';
-import { claim, log, markDelivered, writeSecret } from './store.js';
+import { addNotice, takeNotices, claim, log, markDelivered, writeSecret } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
-import { render } from './deliver.js';
+import { render, noticeLine, noticeFromEnvelope } from './deliver.js';
 
 // Some harnesses (Codex) leave stdin open after writing the payload, so stop
 // reading as soon as a complete JSON object has arrived instead of waiting for EOF.
@@ -96,7 +96,11 @@ export async function agyHook() {
 
   if (ev === 'PreInvocation') {
     const msgs = claim(id);
-    const steps = msgs.map((m) => ({ systemMessage: { systemMessage: render(m) } }));
+    // agy shows the user nothing for a systemMessage step or an agentapi
+    // message. An errorMessage step is shown to the user and never sent to the
+    // model, so each arrival gets one visible line first.
+    const shown = [...takeNotices(id), ...msgs.map(noticeLine)].map((line) => ({ errorMessage: { userMessage: line } }));
+    const steps = [...shown, ...msgs.map((m) => ({ systemMessage: { systemMessage: render(m) } }))];
     for (const m of msgs) markDelivered(id, m, 'agy-hook');
     if (msgs.length) log('delivered', msgs.map((m) => m.id).join(','), '-> agy via PreInvocation hook');
     // Hooks never see agy's agentapi credentials; only the agent's own shell
@@ -118,7 +122,7 @@ export async function agyHook() {
     const msgs = !reason || reason === 'NO_TOOL_CALL' ? claim(id, { includeQuiet: false }) : [];
     if (msgs.length) {
       register({ harness: 'antigravity', sessionId: conv, status: 'busy' });
-      for (const m of msgs) markDelivered(id, m, 'agy-hook');
+      for (const m of msgs) { markDelivered(id, m, 'agy-hook'); addNotice(id, noticeLine(m)); } // shown by the next PreInvocation
       log('delivered', msgs.map((m) => m.id).join(','), '-> agy via Stop hook');
       return out({ decision: 'continue', reason: msgs.map(render).join('\n\n') });
     }
@@ -162,11 +166,16 @@ export async function codexHook() {
     // The user (or a doorbell) just started a turn: hand over everything waiting,
     // quiet mail included, as extra context for this prompt (no extra turn).
     const msgs = claim(id);
+    // A prompt that is itself a crosstalk message (delivered by `codex queue`)
+    // and mail handed over as extra context both get a visible line for the user.
+    const shown = [noticeFromEnvelope(prompt), ...msgs.map(noticeLine)].filter(Boolean);
+    const visible = shown.length ? { systemMessage: shown.join('\n') } : {};
     if (msgs.length) {
       for (const m of msgs) markDelivered(id, m, 'codex-prompt-hook');
       log('delivered', msgs.map((m) => m.id).join(','), '-> codex via UserPromptSubmit hook');
-      return out({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: msgs.map(render).join('\n\n') } });
+      return out({ ...visible, hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: msgs.map(render).join('\n\n') } });
     }
+    if (shown.length) return out(visible);
   }
   if (ev === 'Stop') {
     // Normally `codex queue` delivers instantly; this catches anything left over.
@@ -175,7 +184,7 @@ export async function codexHook() {
       register({ harness: 'codex', sessionId: thread, status: 'busy' });
       for (const m of msgs) markDelivered(id, m, 'codex-hook');
       log('delivered', msgs.map((m) => m.id).join(','), '-> codex via Stop hook');
-      return out({ decision: 'block', reason: msgs.map(render).join('\n\n') });
+      return out({ decision: 'block', reason: msgs.map(render).join('\n\n'), systemMessage: msgs.map(noticeLine).join('\n') });
     }
     fireWatchers(getAgent(id), 'idle');
   }
