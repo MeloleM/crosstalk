@@ -120,6 +120,14 @@ export default {
     return /^agy(\.exe)?$/i.test(ctx.processName(a.pid)) ? DOORBELL : null;
   },
 
+  /** The console window run_command types into: the agy CLI's own (the desktop app has none). */
+  window(a, ctx) {
+    if (!a.pid || !ctx.isAlive(a.pid)) return { error: `${a.name}'s Antigravity process is gone.` };
+    const name = ctx.processName(a.pid);
+    if (!/^agy(\.exe)?$/i.test(name)) return { error: `${a.name} runs in the Antigravity app (${name || 'unknown process'}), which has no terminal window to type into.` };
+    return { pid: a.pid };
+  },
+
   present: () => fs.existsSync(PATHS.geminiDir),
   install(dry) {
     const cfg = PATHS.agyConfig;

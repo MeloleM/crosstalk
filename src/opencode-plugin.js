@@ -520,15 +520,28 @@ export const CrosstalkTui = {
         } catch (e) { log('opencode tui: could not show a toast', e.message); }
       }
     });
-    // Mark this window open for its folder (see TUI_DIR); unmark when it closes.
+    // Mark this window open for its folder (see TUI_DIR), with the session it
+    // shows (run_command types into the window showing a session); unmark it
+    // when the window closes.
     const marker = path.join(TUI_DIR, `${process.pid}.json`);
+    const showing = () => { try { const r = context.ui.router.current(); return r?.type === 'session' ? r.sessionID : null; } catch { return null; } };
+    let shown;
+    const mark = () => {
+      const session = showing();
+      if (session === shown) return;
+      shown = session;
+      try { fs.writeFileSync(marker, JSON.stringify({ pid: process.pid, directory: here() || null, session, at: Date.now() })); }
+      catch (e) { log('opencode tui: could not write the window marker', e.message); }
+    };
     try {
       fs.mkdirSync(TUI_DIR, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(marker, JSON.stringify({ pid: process.pid, directory: here() || null, at: Date.now() }));
       fs.writeFileSync(path.join(TUI_DIR, '.seen'), String(Date.now()));
     } catch (e) { log('opencode tui: could not write the window marker', e.message); }
+    mark();
+    const timer = setInterval(mark, 1500);
+    timer.unref?.();
     log('opencode tui plugin loaded', `pid=${process.pid}`, here() || '');
-    return () => { stop(); try { fs.unlinkSync(marker); } catch {} };
+    return () => { stop(); clearInterval(timer); try { fs.unlinkSync(marker); } catch {} };
   },
 };
 

@@ -205,7 +205,11 @@ export async function codexHook() {
   // Only in the prompt hook: Codex fires SessionStart first, and a hand-over
   // there would put the mail in reach of the pump before this prompt takes it.
   const early = provId && ev === 'UserPromptSubmit' ? claim(provId).map((m) => ({ m, from: provId })) : [];
-  if (provId && ev === 'UserPromptSubmit') adoptById(provId, id);
+  if (provId && ev === 'UserPromptSubmit') {
+    // Remember which window this thread is in (run_command types there).
+    const windowPid = getAgent(provId)?.pid;
+    if (adoptById(provId, id) && windowPid) register({ harness: 'codex', sessionId: thread, windowPid });
+  }
 
   if (ev === 'UserPromptSubmit') {
     // The user (or a doorbell) just started a turn: hand over everything waiting,

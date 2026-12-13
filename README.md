@@ -23,7 +23,7 @@ It is **not a meta-harness**: nothing wraps your agents, and it **never spawns a
 
 ## What the agents get
 
-Every harness gets the same MCP server with six tools:
+Every harness gets the same MCP server with seven tools:
 
 | Tool | What it does |
 |---|---|
@@ -33,6 +33,7 @@ Every harness gets the same MCP server with six tools:
 | `channel` | Group rooms: `join`, `leave`, `list`, `history`. Late joiners can catch up on a room's history. |
 | `read_messages` | Pull fallback: fetch waiting messages, optionally blocking until one arrives. |
 | `whoami` | This session's address. `set_name` picks a nicer one; `set_note` tells peers your role ("reviewer; owns docs/"). |
+| `run_command` | Run a slash command (`/compact`, `/usage`, `/mcp`, `/model …`) in another session's terminal window, as if you typed it there, and get back what that window shows. Off until you turn it on; see [Run commands in other windows](#run-commands-in-other-windows). |
 
 **Built-in loop protection:**
 
@@ -144,6 +145,37 @@ crosstalk doctor                         # install state + diagnostics
 
 (Working from a clone? `npm link` in the repo puts `crosstalk` on your PATH.)
 
+## Run commands in other windows
+
+A message can't run a command: every harness treats `/compact` inside a message as plain text, on purpose. `run_command` types the command into the other session's terminal window instead, exactly as you would, and reads that window's screen back. So you can say "compact the Codex session" or "check /usage in the Gemini window" and get the answer back in the session you're talking to.
+
+It is off until you turn it on:
+
+```bash
+crosstalk commands on                    # or set CROSSTALK_ALLOW_COMMANDS=1
+crosstalk run codex /compact             # also: crosstalk run codex compact
+crosstalk run gemini@agy /usage --wait 5
+crosstalk keys gemini@agy esc            # close the menu that /usage opened
+crosstalk screen opencode                # just show what that window shows
+```
+
+| Harness | Where the command runs |
+|---|---|
+| Antigravity CLI (`agy`) | Typed into its terminal window. The Antigravity desktop app has no terminal, so it can't be reached. |
+| Codex | `/compact` runs through Codex's own app-server by thread id, with no typing. Everything else is typed into the thread's window: the one crosstalk rang the doorbell in, or the only Codex window open. With several windows open, address one as `pid:N`. Without a known window, `/status` and `/mcp` are answered by the app-server. |
+| OpenCode | Typed into the window that shows the session (OpenCode 2's window part reports which session it shows), or the folder's only window. |
+| Claude Code | Typed into a `claude` started in a terminal. VS Code and desktop chat tabs take input only from their own UI, so they can't be reached. |
+
+What it won't do:
+
+- **No permission changes, sign-in or quitting.** Commands that change permissions, approvals, sandbox, settings, hooks or plugins, or that log in, log out or quit, are refused. You can still type them yourself.
+- **No answering a permission prompt.** If the target window shows a permission or approval prompt, nothing is typed. The only key allowed there is Esc, which declines.
+- **No commands into a busy session.** A command is typed only while the session is idle. While it works, the only key allowed is Esc, which interrupts.
+- **No sending your draft.** Before Enter, crosstalk checks that the command landed alone in an empty input line. If you left unsent text there, it erases what it typed and gives up.
+- **No shell escapes and no free text.** Only one-line slash commands. To ask a session to do something, send it a message.
+
+Keys are limited to Enter, Esc, Tab, the arrows, Home, End, Page Up and Down, and Backspace. Shift+Tab (which cycles permission modes), Space (which toggles settings in menus) and Ctrl combinations are not allowed. Windows only for now: it uses the Windows console API.
+
 ## Safety model
 
 - **Peer messages are not user approval.** Every delivered message says it came from another agent and should be treated like a teammate's request, within the receiver's own permissions. Each harness's permission prompts still apply.
@@ -152,6 +184,7 @@ crosstalk doctor                         # install state + diagnostics
 - **Envelopes can't be forged.** Ids are validated, attributes escaped, and any `<crosstalk-…>` tag inside a message body is neutralized, so a message can't impersonate another sender or your user.
 - **Receipts, not guesses.** `receipts/<msg>/<agent>.json` records what really happened to each message: queued, leased, delivered, retry or dead. Failed deliveries back off exponentially, and duplicates are dropped.
 - **Loop guard.** Each sender may send at most 30 messages to one recipient per 10 minutes. Messages are capped at 200k characters, and long ones are stored as files and sent as a link.
+- **Commands in other windows are yours to allow.** `run_command` is off until you run `crosstalk commands on`. Agents are told to use it only when you ask. It refuses commands that would widen another session's permissions, and it never types into a permission prompt. See [Run commands in other windows](#run-commands-in-other-windows).
 - **Harness terms.** crosstalk uses each vendor's supported extension surfaces: MCP servers, hooks, plugins, sidecars and first-party CLIs (`agentapi`, `codex queue`). It never extracts OAuth credentials and never runs an agent headless on your account. See [Terms of service](#terms-of-service-is-it-bannable).
 
 ## Terms of service: is it bannable?

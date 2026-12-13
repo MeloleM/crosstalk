@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+- **Run commands in other windows (`run_command`, `crosstalk run`).** A new MCP tool types a slash command (`/compact`, `/usage`, `/status`, `/mcp`, `/model …`) into another session's terminal window, as if you typed it there, and reads that window's screen back. So "check /usage in the Gemini window" returns the answer to the session you asked. Messages can't do this, because every harness treats a command inside a message as plain text. `keys` presses keys there, such as Esc to close a menu or Enter to pick an item. With neither a command nor keys, it just returns the screen. From a terminal: `crosstalk run <to> /cmd`, `crosstalk keys <to> esc` and `crosstalk screen <to>`.
+  - **Codex** `/compact` runs through the Codex app-server by thread id (`thread/compact/start`), with no typing. Other Codex commands are typed into the thread's window. Without a known window, `/status` and `/mcp` are answered by the app-server.
+  - A Codex thread now remembers the window its doorbell rang in. OpenCode 2's window part reports which session each window shows. Codex busy/idle now comes from the daemon, so an interrupted turn no longer looks busy forever.
+  - **Off until you turn it on** with `crosstalk commands on` (or `CROSSTALK_ALLOW_COMMANDS=1`). Commands are refused if they change permissions, approvals, sandbox, settings, hooks, key bindings or plugins, sign in or out, quit, turn on remote control or the microphone, send feedback or share links, or buy credits.
+  - Nothing is typed into a permission prompt (only Esc, which declines) or into a busy session (only Esc, which interrupts).
+  - Before pressing Enter, crosstalk checks that the command landed alone in an empty input line. If you left unsent text there, it erases what it typed and gives up.
+  - Shift+Tab, Space and Ctrl keys are not allowed.
+  - Not for VS Code or desktop chat tabs, which only take input from their own UI. Windows only for now.
+- The Codex app-server client is shared (`src/adapters/codex-rpc.js`). The liveness check uses it too.
+
 ## 0.8.8
 - **Codex after a restart:** a closed window's thread stays loaded in the Codex daemon for a few minutes, so `folder@codex` could still point at it right after you restarted Codex. crosstalk now reads each loaded thread's metadata from the daemon (`thread/read`, metadata only) and, with N Codex windows open, treats only the N most recently active window threads as live. Subagent threads never count as windows, and a failed process scan hides nothing.
 

@@ -10,11 +10,12 @@ import { getMessage } from '../src/threads.js';
 import { typeIntoConsole } from '../src/deliver.js';
 import { HOME, log } from '../src/store.js';
 import { VERSION } from '../src/version.js';
+import { runCommand, formatCommandResult, commandsEnabled, writeConfig } from '../src/commands.js';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name) => rest.includes(`--${name}`);
 const opt = (name) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : undefined; };
-const VALUE_FLAGS = ['--only', '--as', '--reply-to', '--file', '--limit'];
+const VALUE_FLAGS = ['--only', '--as', '--reply-to', '--file', '--limit', '--wait'];
 const positional = () => rest.filter((a, i) => !a.startsWith('--') && !(i > 0 && VALUE_FLAGS.includes(rest[i - 1])));
 const opts = (name) => rest.flatMap((a, i) => (a === `--${name}` && rest[i + 1] ? [rest[i + 1]] : []));
 
@@ -30,6 +31,11 @@ const HELP = `crosstalk — message AI coding-agent sessions across harnesses
   crosstalk history <#room> [--limit N]
   crosstalk show <message id>      print a message in full
   crosstalk poke <pid> <message>   type a message into a console window (Windows fallback)
+  crosstalk commands on|off        let agents run slash commands in other windows (off by default)
+  crosstalk run <to> </command> [--wait N]
+                                   type a slash command into a session's window, print its screen
+  crosstalk keys <to> <key>...     press keys there (esc, enter, up, down, tab, ...)
+  crosstalk screen <to>            print what a session's window shows
   crosstalk doctor                 show install state and diagnostics
 
   crosstalk agy-attach             (run inside an Antigravity agent shell) enable instant delivery
@@ -81,6 +87,30 @@ async function main() {
       const [pid, ...words] = positional();
       await typeIntoConsole(Number(pid), words.join(' '));
       return console.log(`typed into the console of pid ${pid}`);
+    }
+    case 'commands': {
+      const [what] = positional();
+      if (what === 'on' || what === 'off') writeConfig({ windowCommands: what === 'on' });
+      else if (what && what !== 'status') throw new Error('usage: crosstalk commands on|off|status');
+      return console.log(`running commands in other windows is ${commandsEnabled() ? 'ON' : 'OFF'}${process.env.CROSSTALK_ALLOW_COMMANDS ? ' (CROSSTALK_ALLOW_COMMANDS is set)' : ''}`);
+    }
+    case 'run': case 'keys': case 'screen': {
+      const [to, ...more] = positional();
+      if (!to) throw new Error(`usage: crosstalk ${cmd} <to>${cmd === 'run' ? ' </command>' : cmd === 'keys' ? ' <key>...' : ''}`);
+      const from = { id: `cli-${os.userInfo().username}`, name: `${os.userInfo().username}@terminal`, harness: 'cli' };
+      let command = null;
+      if (cmd === 'run') {
+        command = more.join(' ').trim();
+        if (!command) throw new Error('usage: crosstalk run <to> </command>');
+        // Git Bash turns "/compact" into "C:/Program Files/Git/compact"; "compact" works too.
+        const mangled = command.match(/^[A-Za-z]:[\\/].*?[\\/]Git[\\/](.+)$/);
+        if (mangled) command = `/${mangled[1]}`;
+        if (!command.startsWith('/')) command = `/${command}`;
+      }
+      const r = await runCommand({ from, to, command, keys: cmd === 'keys' ? more : undefined, waitSeconds: opt('wait') });
+      console.log(formatCommandResult(r));
+      if (!r.ok) process.exitCode = 1;
+      return;
     }
     case 'doctor': {
       console.log(JSON.stringify({ version: VERSION, home: HOME, node: process.version, ...installedState() }, null, 2));

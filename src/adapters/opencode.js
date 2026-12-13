@@ -56,20 +56,51 @@ function removePluginFiles(dir) {
  * Is an OpenCode 2 window open on this session's folder? true / false, or null
  * when it can't be told (a 1.x session, or the TUI part never ran here).
  */
-export function windowOpen(a, isAlive, tuiDir = path.join(process.env.CROSSTALK_HOME || path.join(PATHS.home, '.crosstalk'), 'opencode-tui')) {
+const DEFAULT_TUI_DIR = () => path.join(process.env.CROSSTALK_HOME || path.join(PATHS.home, '.crosstalk'), 'opencode-tui');
+const normDir = (p) => { const r = path.resolve(String(p)).replace(/[\\/]+$/, ''); return process.platform === 'win32' ? r.toLowerCase() : r; };
+
+/**
+ * The open OpenCode 2 windows on a session's folder, from the markers the TUI
+ * part writes ({ pid, directory, session }), or null when that can't be known
+ * (OpenCode 1, or the TUI part never ran on this machine). Dead windows'
+ * markers are cleaned up on the way.
+ */
+export function tuiWindows(a, isAlive, tuiDir = DEFAULT_TUI_DIR()) {
   if (!a.opencodeLocation) return null;
   if (!fs.existsSync(path.join(tuiDir, '.seen'))) return null;
-  const norm = (p) => { const r = path.resolve(String(p)).replace(/[\\/]+$/, ''); return process.platform === 'win32' ? r.toLowerCase() : r; };
-  const want = norm(String(a.opencodeLocation).split('#')[0]);
+  const want = normDir(String(a.opencodeLocation).split('#')[0]);
   let files = [];
   try { files = fs.readdirSync(tuiDir).filter((f) => /^\d+\.json$/.test(f)); } catch { return null; }
+  const out = [];
   for (const f of files) {
     let m;
     try { m = JSON.parse(fs.readFileSync(path.join(tuiDir, f), 'utf8')); } catch { continue; }
     if (!m || !isAlive(m.pid)) { try { fs.unlinkSync(path.join(tuiDir, f)); } catch {} continue; } // a window that crashed
-    if (m.directory && norm(m.directory) === want) return true;
+    if (m.directory && normDir(m.directory) === want) out.push(m);
   }
-  return false;
+  return out;
+}
+
+/** Is a window open on this session's folder? null when unknown (see tuiWindows). */
+export function windowOpen(a, isAlive, tuiDir) {
+  const w = tuiWindows(a, isAlive, tuiDir);
+  return w === null ? null : w.length > 0;
+}
+
+/** The console window run_command types into (see the adapter's window()). */
+export function opencodeWindow(a, ctx, tuiDir) {
+  if (!a.opencodeLocation) {
+    // OpenCode 1: one process per window, and it is the session's host.
+    if (!a.pid || !ctx.isAlive(a.pid)) return { error: `${a.name}'s OpenCode window is gone.` };
+    return { pid: a.pid };
+  }
+  const wins = tuiWindows(a, ctx.isAlive, tuiDir);
+  if (wins === null) return { error: `crosstalk can't tell which window shows ${a.name}: its OpenCode window part hasn't run (restart OpenCode after \`crosstalk install --only opencode\`).` };
+  const showing = wins.filter((m) => m.session === a.sessionId);
+  if (showing.length === 1) return { pid: showing[0].pid };
+  if (wins.length === 1) return { pid: wins[0].pid };
+  if (!wins.length) return { error: `No OpenCode window is open on ${a.name}'s folder.` };
+  return { error: `${wins.length} OpenCode windows are open on ${a.name}'s folder and none shows that session. Address a window itself: ${wins.map((m) => `pid:${m.pid}`).join(', ')}.` };
 }
 
 /**
@@ -102,6 +133,8 @@ export default {
 
   /** OpenCode 2: a folder's sessions are only reachable while a window is open on it (see windowOpen). */
   hasWindow: (a, ctx) => windowOpen(a, ctx.isAlive),
+  /** The window that shows this session: the one whose TUI part reports it, or the folder's only window. */
+  window: (a, ctx) => opencodeWindow(a, ctx),
 
   /** Recorded by the plugin from each assistant message; else OpenCode's most recently used model. */
   model(a) {

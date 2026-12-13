@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { NODE, cli, PATHS, say, editJson, hookCmd, backup, run, q } from '../config-edit.js';
 import { DOORBELL, lastModelIn } from './common.js';
 
-const TOOLS = ['list_agents', 'send_message', 'watch_agent', 'channel', 'read_messages', 'whoami'];
+const TOOLS = ['list_agents', 'send_message', 'watch_agent', 'channel', 'read_messages', 'whoami', 'run_command'];
 
 /** Locate the codex CLI without going through a shell. */
 export function findCodex() {
@@ -101,6 +101,15 @@ export default {
 
   reachability: () => ({ push: true, how: 'instant (codex queue via the app-server daemon)' }),
 
+  /** Busy/idle from the daemon (a turn interrupted with Esc may never fire Stop), else from hooks. */
+  status(a) {
+    if (a.provisional) return a.status;
+    const d = loadedThreads()?.get(a.sessionId);
+    if (d?.status === 'active') return 'busy';
+    if (d?.status === 'idle') return 'idle';
+    return a.status;
+  },
+
   /** Recorded from each tool call's _meta (model + reasoning effort), else the rollout file. */
   model: (a) => a.model || lastModelIn(a.transcriptPath),
 
@@ -115,6 +124,68 @@ export default {
 
   /** A fresh window: the token lets its UserPromptSubmit hook adopt this provisional id. */
   doorbellFor: (a, ctx) => (a.provisional && ctx.doorbellEnabled ? `${DOORBELL} [${a.id.split('-').pop()}]` : null),
+
+  /**
+   * The window run_command types into. Threads live in the shared daemon, so a
+   * thread's window is known when its doorbell was rung there (windowPid), or
+   * when only one Codex window is open.
+   */
+  window(a, ctx) {
+    if (a.provisional) return { pid: a.pid };
+    const tuis = ctx.harnessProcesses().filter((p) => p.harness === 'codex' && p.role === 'tui');
+    if (a.windowPid && tuis.some((p) => p.pid === a.windowPid)) return { pid: a.windowPid };
+    if (tuis.length === 1) return { pid: tuis[0].pid };
+    if (!tuis.length) return { error: 'No Codex window is open.' };
+    return { error: `${tuis.length} Codex windows are open and crosstalk can't tell which one shows ${a.name}. Address the window itself instead: ${tuis.map((p) => `pid:${p.pid}`).join(', ')} (run_command with no command shows a window's screen).` };
+  },
+
+  /**
+   * Commands the daemon runs itself, by thread id, without typing: /compact
+   * always; /status (/usage, /limits) and /mcp only when the window is unknown
+   * (when it is known, typing shows Codex's own output there).
+   */
+  async runCommand(a, command, { windowKnown }) {
+    const verb = command.split(/\s+/)[0].toLowerCase();
+    const wanted = verb === '/compact' || (!windowKnown && ['/status', '/usage', '/limits', '/mcp'].includes(verb));
+    if (!wanted) return null;
+    if (a.provisional) return verb === '/compact' ? { ok: false, error: `${a.name} has no conversation yet, so there is nothing to compact.` } : null;
+    const { codexRpc } = await import('./codex-rpc.js');
+    try {
+      if (verb === '/compact') {
+        const [r] = await codexRpc([{ method: 'thread/compact/start', params: { threadId: a.sessionId } }]);
+        return r.error ? { ok: false, error: `Codex didn't compact ${a.name}: ${r.error}` }
+          : { ok: true, how: 'compaction started through the Codex app-server (thread/compact/start)', note: 'Its window shows the progress.' };
+      }
+      if (verb === '/mcp') {
+        const [r] = await codexRpc([{ method: 'mcpServerStatus/list', params: { detail: 'toolsAndAuthOnly' } }]);
+        if (r.error) return { ok: false, error: `Codex didn't list MCP servers: ${r.error}` };
+        const rows = (r.result?.data || []).map((m) => `${m.name}: ${m.runtimeStatus || 'unknown'}, auth ${m.authStatus || '?'}, ${Array.isArray(m.tools) ? m.tools.length : (m.tools ? Object.keys(m.tools).length : 0)} tools${m.toolsError ? ` (${m.toolsError})` : ''}`);
+        return { ok: true, how: 'MCP server status from the Codex app-server (mcpServerStatus/list)', result: rows.join('\n') || 'no MCP servers' };
+      }
+      const [lim, use] = await codexRpc([
+        { method: 'account/rateLimits/read', params: { threadId: a.sessionId, excludeResetCreditDetails: true } },
+        { method: 'account/usage/read', params: { threadId: a.sessionId } },
+      ]);
+      const lines = [];
+      if (lim.error) lines.push(`rate limits: unavailable (${lim.error})`);
+      else {
+        const snaps = lim.result?.rateLimitsByLimitId ? Object.values(lim.result.rateLimitsByLimitId) : [lim.result?.rateLimits].filter(Boolean);
+        for (const sn of snaps) {
+          const win = (w, label) => w ? `${label} ${w.usedPercent}% used${w.windowDurationMins ? ` of ${w.windowDurationMins >= 1440 ? `${Math.round(w.windowDurationMins / 1440)}d` : `${Math.round(w.windowDurationMins / 60)}h`}` : ''}${w.resetsAt ? `, resets ${new Date(w.resetsAt * 1000).toLocaleString()}` : ''}` : null;
+          lines.push(`${sn.limitName || sn.limitId || 'codex'}${sn.planType ? ` (${sn.planType})` : ''}: ${[win(sn.primary, 'short window'), win(sn.secondary, 'long window')].filter(Boolean).join('; ') || 'no windows reported'}`);
+        }
+      }
+      if (!use.error && use.result) {
+        const t = use.result.threadUsage;
+        if (t && t.estimatedUsageUsdMicros != null) lines.push(`this thread: about ${(t.estimatedUsageUsdMicros / 1e6).toFixed(2)} estimated`);
+        const sm = use.result.summary;
+        if (sm && sm.lifetimeTokens != null) lines.push(`account lifetime tokens: ${sm.lifetimeTokens.toLocaleString()}`);
+      }
+      return { ok: true, how: 'usage from the Codex app-server (account/rateLimits/read, account/usage/read)', result: lines.join('\n') || 'nothing reported' };
+    } catch (e) {
+      return { ok: false, error: `Can't reach the Codex app-server: ${e.message}` };
+    }
+  },
 
   present: () => fs.existsSync(PATHS.codexHome) || run('codex', ['--version']).ok,
   install(dry) {

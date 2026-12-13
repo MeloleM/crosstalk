@@ -51,6 +51,22 @@ export default {
   /** Claude Code records busy/idle in its own session file. */
   status: (a) => claudeSessionById(a.sessionId)?.status || a.status,
 
+  /**
+   * The console window run_command types into. Only a Claude Code started in a
+   * terminal has one: a VS Code or desktop chat tab takes input only from its
+   * own UI (Claude Code also never runs a command that arrives as a message).
+   */
+  window(a) {
+    const s = claudeSessionById(a.sessionId);
+    if (!s) return { error: `${a.name}'s Claude Code process isn't running.` };
+    const ep = String(s.entrypoint || '');
+    if (/vscode|desktop|jetbrains-panel|sdk|web|remote|mobile/i.test(ep)) {
+      const where = /vscode/i.test(ep) ? 'a VS Code chat tab' : /desktop/i.test(ep) ? 'the desktop app' : `a non-terminal client (${ep})`;
+      return { error: `${a.name} runs in ${where}, which takes input only from its own UI, so crosstalk can't type a command there. Commands work for Claude Code started with \`claude\` in a terminal.` };
+    }
+    return { pid: s.pid };
+  },
+
   /** Running Claude sessions that crosstalk isn't loaded in (they still have Claude's own SendMessage). */
   discover(registered) {
     const known = new Set(registered.filter((a) => a.harness === 'claude').map((a) => a.sessionId));
