@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 - **Run commands in other windows (`run_command`, `crosstalk run`).** A new MCP tool types a slash command (`/compact`, `/usage`, `/status`, `/mcp`, `/model …`) into another session's terminal window, as if you typed it there, and reads that window's screen back. So "check /usage in the Gemini window" returns the answer to the session you asked. Messages can't do this, because every harness treats a command inside a message as plain text. `keys` presses keys there, such as Esc to close a menu or Enter to pick an item. With neither a command nor keys, it just returns the screen. From a terminal: `crosstalk run <to> /cmd`, `crosstalk keys <to> esc` and `crosstalk screen <to>`.
   - **Codex** `/compact` runs through the Codex app-server by thread id (`thread/compact/start`), with no typing. Other Codex commands are typed into the thread's window. Without a known window, `/status` and `/mcp` are answered by the app-server.
   - A Codex thread now remembers the window its doorbell rang in. OpenCode 2's window part reports which session each window shows. Codex busy/idle now comes from the daemon, so an interrupted turn no longer looks busy forever.
@@ -10,6 +10,8 @@
   - Shift+Tab, Space and Ctrl keys are not allowed.
   - Not for VS Code or desktop chat tabs, which only take input from their own UI. Windows only for now.
 - The Codex app-server client is shared (`src/adapters/codex-rpc.js`). The liveness check uses it too.
+- **OpenCode 2 support.** OpenCode 2 runs one shared background server for all its windows and loads plugins differently. crosstalk now installs a plugin folder for it, `~/.config/opencode/plugins/crosstalk/`, with a server part and a window part. A message to a folder with no session yet creates one, the window switches to it, and a toast shows the arrival. Mail for a busy session steers into its current turn. Sessions are told apart by folder, not by process. A folder whose last window closed is no longer addressable. The installer picks the right layout for OpenCode 1 or 2.
+- **Codex doorbell carries the mail.** When crosstalk rings a fresh Codex window, the waiting mail now rides in that first prompt, instead of costing a second turn.
 
 ## 0.8.8
 - **Codex after a restart:** a closed window's thread stays loaded in the Codex daemon for a few minutes, so `folder@codex` could still point at it right after you restarted Codex. crosstalk now reads each loaded thread's metadata from the daemon (`thread/read`, metadata only) and, with N Codex windows open, treats only the N most recently active window threads as live. Subagent threads never count as windows, and a failed process scan hides nothing.
