@@ -48,6 +48,9 @@ export default {
   /** The model this session last answered with, from its transcript. */
   model: (a) => claudeModel(a.sessionId),
 
+  /** `claude -p` and SDK runs end with their turn: nothing can wake them afterwards. */
+  oneShot: (a) => /^sdk/i.test(claudeSessionById(a.sessionId)?.entrypoint || ''),
+
   /** Claude Code records busy/idle in its own session file. */
   status: (a) => claudeSessionById(a.sessionId)?.status || a.status,
 

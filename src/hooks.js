@@ -7,7 +7,7 @@ import { register, getAgent, forget, makeId, adoptProvisional, adoptById, liveAg
 import { fireWatchers } from './threads.js';
 import { addNotice, takeNotices, claim, log, markDelivered, writeSecret } from './store.js';
 import { findHarnessAncestor, isAlive, processName, commandLineOf } from './proc.js';
-import { render, noticeLine, noticeFull, noticeFromEnvelope } from './deliver.js';
+import { render, noticeLine, noticeFull, noticesFromPrompt } from './deliver.js';
 
 // Some harnesses (Codex) leave stdin open after writing the payload, so stop
 // reading as soon as a complete JSON object has arrived instead of waiting for EOF.
@@ -155,8 +155,9 @@ export async function agyHook() {
     // Only continue a turn that ended normally. Never override a user's cancel,
     // an error, or a budget/invocation limit; the hooks deliver next turn.
     const reason = input.terminationReason;
-    // Only wake-priority mail may extend a finished turn; quiet mail waits for the next one.
-    const msgs = !reason || reason === 'NO_TOOL_CALL' ? claim(id, { includeQuiet: false }) : [];
+    // Only wake-priority mail may extend a finished turn; quiet mail waits for
+    // the next one, or comes along with the wake mail that does.
+    const msgs = !reason || reason === 'NO_TOOL_CALL' ? claim(id, { includeQuiet: 'ride' }) : [];
     if (msgs.length) {
       register({ harness: 'antigravity', sessionId: conv, status: 'busy' });
       for (const m of msgs) { markDelivered(id, m, 'agy-hook'); addNotice(id, noticeFull(m)); } // shown by the next PreInvocation
@@ -219,7 +220,7 @@ export async function codexHook() {
     const msgs = all.map((x) => x.m);
     // A prompt that is itself a crosstalk message (delivered by `codex queue`)
     // and mail handed over as extra context both get a visible line for the user.
-    const shown = [noticeFromEnvelope(prompt), ...msgs.map(noticeLine)].filter(Boolean);
+    const shown = [...noticesFromPrompt(prompt), ...msgs.map(noticeLine)];
     const visible = shown.length ? { systemMessage: shown.join('\n') } : {};
     if (msgs.length) {
       for (const { m, from } of all) markDelivered(from, m, 'codex-prompt-hook'); // receipts where the sender looks
@@ -230,7 +231,7 @@ export async function codexHook() {
   }
   if (ev === 'Stop') {
     // Normally `codex queue` delivers instantly; this catches anything left over.
-    const msgs = claim(id, { includeQuiet: false });
+    const msgs = claim(id, { includeQuiet: 'ride' });
     if (msgs.length) {
       register({ harness: 'codex', sessionId: thread, status: 'busy' });
       for (const m of msgs) markDelivered(id, m, 'codex-hook');

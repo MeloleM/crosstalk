@@ -134,26 +134,42 @@ export function pending(agentId, { readyOnly = false, quiet } = {}) {
  * hook and a resident receiver) each message goes to exactly one of them.
  * A message that already has a "delivered" receipt for this agent is a
  * duplicate (for example re-queued after a crash) and is dropped here.
+ *
+ * includeQuiet: true takes everything, false leaves quiet mail for a natural
+ * turn, and 'ride' takes quiet mail only along with wake mail. 'ride' is what a
+ * path that starts a turn uses: quiet mail never starts one, but a wake message
+ * must not overtake quiet mail sent before it. Messages come back in the order
+ * they were sent, retries included.
  */
 export function claim(agentId, { limit = 50, minAgeMs = 0, includeQuiet = true } = {}) {
   const dir = inboxDir(agentId);
-  const out = [];
+  const out = []; // { file, msg }
   const cutoff = Date.now() - minAgeMs;
-  for (const f of pending(agentId, { readyOnly: true })) {
-    if (out.length >= limit) break;
-    if (!includeQuiet && f.endsWith('.quiet.json')) continue; // wait for a natural turn
-    if (minAgeMs && (parseInt(f, 10) || 0) > cutoff) continue; // too fresh: leave it to a faster path
-    const src = path.join(dir, f);
-    const mine = `${src}.claimed-${process.pid}-${crypto.randomBytes(2).toString('hex')}`;
-    try { fs.renameSync(src, mine); } catch { continue; } // someone else got it
-    const msg = readJson(mine);
-    try { fs.unlinkSync(mine); } catch {}
-    if (!msg) continue;
-    if (receipt(msg.id, agentId)?.state === 'delivered') { log('dedupe', msg.id, agentId); continue; }
-    writeReceipt(msg.id, agentId, { state: 'leased', attempt: msg.attempts || 0 });
-    out.push(msg);
+  const isQuiet = (f) => f.endsWith('.quiet.json');
+  const take = (files) => {
+    for (const f of files) {
+      if (out.length >= limit) break;
+      if (minAgeMs && (parseInt(f, 10) || 0) > cutoff) continue; // too fresh: leave it to a faster path
+      const src = path.join(dir, f);
+      const mine = `${src}.claimed-${process.pid}-${crypto.randomBytes(2).toString('hex')}`;
+      try { fs.renameSync(src, mine); } catch { continue; } // someone else got it
+      const msg = readJson(mine);
+      try { fs.unlinkSync(mine); } catch {}
+      if (!msg) continue;
+      if (receipt(msg.id, agentId)?.state === 'delivered') { log('dedupe', msg.id, agentId); continue; }
+      writeReceipt(msg.id, agentId, { state: 'leased', attempt: msg.attempts || 0 });
+      out.push({ file: f, msg });
+    }
+  };
+  const ready = pending(agentId, { readyOnly: true });
+  if (includeQuiet === true) take(ready);
+  else {
+    // Wake mail first: if another receiver got it, the quiet mail stays put.
+    take(ready.filter((f) => !isQuiet(f)));
+    if (includeQuiet === 'ride' && out.length) take(ready.filter(isQuiet));
   }
-  return out;
+  const sentAt = (x) => Number(x.msg.ts) || parseInt(x.file, 10) || 0;
+  return out.sort((a, b) => sentAt(a) - sentAt(b) || (a.file < b.file ? -1 : 1)).map((x) => x.msg);
 }
 
 /**

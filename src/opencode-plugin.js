@@ -41,8 +41,8 @@ export const TUI_DIR = path.join(HOME, 'opencode-tui');
 /**
  * Deliver the mail of this receiver's sessions as it arrives. Only wake mail
  * starts a turn in an idle session; whatever else is waiting (more wake mail,
- * quiet mail) goes into that same prompt, so a batch costs one turn. A busy
- * session gets its quiet mail too.
+ * quiet mail) goes into that same prompt, in the order it was sent, so a batch
+ * costs one turn. A busy session gets its quiet mail too.
  */
 function deliverMail({ agents, isBusy, deliver, notice }) {
   let busy = false;
@@ -52,9 +52,8 @@ function deliverMail({ agents, isBusy, deliver, notice }) {
     try {
       for (const a of agents()) {
         const busyNow = isBusy(a);
-        const msgs = claim(a.id, { includeQuiet: busyNow });
+        const msgs = claim(a.id, { includeQuiet: busyNow || 'ride' });
         if (!msgs.length) continue;
-        if (!busyNow) msgs.push(...claim(a.id, { includeQuiet: true }));
         try {
           const via = await deliver(a, msgs);
           for (const m of msgs) markDelivered(a.id, m, via);

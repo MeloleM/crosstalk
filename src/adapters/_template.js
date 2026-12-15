@@ -69,6 +69,10 @@ export default {
    * `codex queue` or `agentapi send-message`). Omit this method for harnesses
    * that deliver from a resident receiver inside the session.
    *
+   * `msgs` is in the order the messages were sent, and may include quiet mail
+   * riding along with a wake message. Send them as ONE prompt, in that order, so
+   * a batch costs one turn.
+   *
    * On success, return `{ via: '<transport-name>' }` (core marks each message
    * delivered). On failure, throw an Error (core requeues with backoff).
    *
@@ -78,10 +82,8 @@ export default {
    * @returns {Promise<{ via: string }>}
    */
   // async deliver(agent, msgs, ctx) {
-  //   for (const m of msgs) {
-  //     const text = ctx.render(m);
-  //     await sendViaHarnessCli(agent.sessionId, text);
-  //   }
+  //   const text = msgs.map((m) => ctx.render(m)).join('\n\n');
+  //   await sendViaHarnessCli(agent.sessionId, text);
   //   return { via: 'example-cli' };
   // },
 

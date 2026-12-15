@@ -96,16 +96,19 @@ export default {
 
   // Sender-side wake: only once the session has attached its agentapi endpoint.
   canDeliver: (a, ctx) => Boolean(creds(a, ctx)),
-  async deliver(a, msg, ctx) {
+  async deliver(a, msgs, ctx) {
     // agy's UI shows nothing for an agentapi message; its PreInvocation hook
-    // shows this notice. Written first: agy can start the turn before the
+    // shows these notices. Written first: agy can start the turn before the
     // agentapi command returns. Taken back if the send fails.
-    const notice = ctx.notice?.(a.id, msg);
+    const notices = msgs.map((m) => ctx.notice?.(a.id, m));
+    const title = msgs.length === 1 ? `crosstalk: message from ${msgs[0].from.name}` : `crosstalk: ${msgs.length} messages`;
     try {
-      await sendToAntigravity(a.sessionId, ctx.render(msg), `crosstalk: message from ${msg.from.name}`, creds(a, ctx));
-    } catch (e) { ctx.dropNotice?.(notice); throw e; }
+      await sendToAntigravity(a.sessionId, msgs.map((m) => ctx.render(m)).join('\n\n'), title, creds(a, ctx));
+    } catch (e) { for (const n of notices) ctx.dropNotice?.(n); throw e; }
     return { via: 'agentapi' };
   },
+  /** `agy -p` ends with its turn: nothing can wake it afterwards. */
+  oneShot: (a) => a.displayMode === 'print' && a.displayModePid === a.pid,
   /** Stale endpoint (agy or its language server restarted): forget the credentials, re-ask for agy-attach. */
   onDeliverError(a, err, api) {
     api.deleteSecret(a.id);

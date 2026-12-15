@@ -6,7 +6,7 @@ import { addNotice, dropNotice, enqueue, claim, requeueBatch, pending, newId, lo
 import { liveAgents, resolve, register, getAgent, moveAgentState, makeId, forget } from './registry.js';
 import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
-import { harnessProcesses, isAlive, processName } from './proc.js';
+import { harnessProcesses, isAlive, processName, commandLineOf } from './proc.js';
 import { render, noticeLine, noticeFull, typeIntoConsole } from './deliver.js';
 import { ADAPTERS, adapterFor, harnessLabel } from './adapters/index.js';
 import { installedVersion, compareVersions } from './version.js';
@@ -48,23 +48,42 @@ function rateLimited(fromId, toId) {
   return false;
 }
 
+// Adapters pass a batch as one command-line argument, and Windows caps a whole
+// command line at 32k characters (quotes count double once escaped).
+const MAX_BATCH_CHARS = 16000;
+
+/** How many of these messages fit in one push (always at least one). */
+function batchSize(msgs, toText) {
+  let total = 0;
+  let n = 0;
+  for (const m of msgs) {
+    total += toText(m).length + 2;
+    if (n && total > MAX_BATCH_CHARS) break;
+    n++;
+  }
+  return n;
+}
+
 /**
- * Claim everything waiting for target and hand it over one by one. If one
- * delivery fails, that message is requeued (counting the attempt) and the ones
- * after it go back unchanged, so nothing claimed is ever dropped.
+ * Claim the wake mail waiting for target, plus any quiet mail (it rides along),
+ * and hand it over in the order it was sent: one push, so one turn. If a push
+ * fails, its first message is requeued (counting the attempt) and the rest go
+ * back unchanged, so nothing claimed is ever dropped.
  */
-async function deliverAll(target, deliverOne, via, claimOpts = {}) {
-  const msgs = claim(target.id, { includeQuiet: false, ...claimOpts });
-  for (let i = 0; i < msgs.length; i++) {
+async function deliverAll(target, ad, ctx, claimOpts = {}) {
+  let rest = claim(target.id, { includeQuiet: 'ride', ...claimOpts });
+  while (rest.length) {
+    const batch = rest.slice(0, batchSize(rest, ctx.render));
     try {
-      const done = await deliverOne(msgs[i]);
-      const how = (done && done.via) || via;
-      markDelivered(target.id, msgs[i], how);
-      log('delivered', msgs[i].id, '->', target.name, `via ${how}`);
+      const done = await ad.deliver(target, batch, ctx);
+      const how = (done && done.via) || target.harness;
+      for (const m of batch) markDelivered(target.id, m, how);
+      log('delivered', batch.map((m) => m.id).join(','), '->', target.name, `via ${how}`);
     } catch (e) {
-      requeueBatch(target.id, msgs[i], msgs.slice(i + 1), e);
+      requeueBatch(target.id, batch[0], rest.slice(1), e);
       return e;
     }
+    rest = rest.slice(batch.length);
   }
   return null;
 }
@@ -408,7 +427,7 @@ async function deliverTo(target, msg, waitSeconds) {
     // idle session waits until that session's next turn, however long that is.
     const quietHow = adapterFor(target.harness)?.quietHow || 'queued (quiet): it reads this during its next turn';
     const how = statusOf(target) === 'idle'
-      ? `queued (quiet), NOT read yet: ${target.name} is idle, so it sees this only when its next turn starts. If it should act on it now, send it again with priority="wake".`
+      ? `queued (quiet), NOT read yet: ${target.name} is idle, so it sees this only when its next turn starts (your next normal message to it brings this along, in order). If it should act on it now, send it again with priority="wake".`
       : quietHow;
     return { ok: true, delivered: false, quiet: true, how, target: target.name };
   }
@@ -440,7 +459,7 @@ async function deliverTo(target, msg, waitSeconds) {
       return { ok: true, delivered: true, how: 'picked up by the session itself (read_messages)', target: target.name };
     }
     const how = ad.reachability(target, ctx).how;
-    const err = await deliverAll(target, (m) => ad.deliver(target, m, ctx), target.harness);
+    const err = await deliverAll(target, ad, ctx);
     if (err) return { target: target.name, delivered: false, ...((ad.onDeliverError && ad.onDeliverError(target, err, adapterApi)) || { ok: false, error: err.message }) };
     const s = await waitFor(1000, taken);
     return delivered(s)
@@ -490,7 +509,7 @@ export async function pushPending(a, { minAgeMs = 0 } = {}) {
   const ad = adapterFor(a.harness);
   const ctx = adapterCtx();
   if (!directPath(ad, a, ctx)) return null;
-  const err = await deliverAll(a, (m) => ad.deliver(a, m, ctx), a.harness, { minAgeMs });
+  const err = await deliverAll(a, ad, ctx, { minAgeMs });
   if (err && ad.onDeliverError) ad.onDeliverError(a, err, adapterApi);
   return err;
 }
@@ -534,6 +553,19 @@ export function channelAction({ self, action, name, limit = 20 }) {
     return msgs.map((m) => `[${new Date(m.ts).toISOString()}] ${m.from.name} (id ${m.id}): ${m.text.length > 600 ? `${m.text.slice(0, 600)}…` : m.text}`).join('\n\n');
   }
   throw new Error('action must be join, leave, list or history');
+}
+
+/**
+ * Does mail reach this session by itself, even after its turn ends? Then there
+ * is never a reason to sit waiting for a reply. Not so for a one-shot run
+ * (`claude -p`, `codex exec`, `agy -p`), which exits with its turn, nor for a
+ * session whose hooks or plugin never reported it.
+ */
+export function wakesOnMail(a) {
+  if (!a || a.provisional) return false;
+  const ad = adapterFor(a.harness);
+  if (ad?.oneShot?.(a, { commandLineOf })) return false;
+  return Boolean(reachability({ ...a, status: 'idle' }).push);
 }
 
 /** Drain this agent's inbox, optionally waiting for the first message. */

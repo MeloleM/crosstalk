@@ -113,11 +113,14 @@ export default {
   /** Recorded from each tool call's _meta (model + reasoning effort), else the rollout file. */
   model: (a) => a.model || lastModelIn(a.transcriptPath),
 
+  /** `codex exec` ends with its turn: nothing can wake it afterwards. */
+  oneShot: (a, ctx) => /^(exec|e)\b/.test(codexArgs(ctx.commandLineOf(a.pid)).trim()),
+
   // A thread can be queued into from any process; a window with no thread yet cannot.
   canDeliver: (a) => !a.provisional,
   preDeliverWaitMs: 2500, // a thread sitting in read_messages takes it within a poll
-  async deliver(a, msg, ctx) {
-    await sendToCodex(a.sessionId, ctx.render(msg));
+  async deliver(a, msgs, ctx) {
+    await sendToCodex(a.sessionId, msgs.map((m) => ctx.render(m)).join('\n\n'));
     return { via: 'codex-queue' };
   },
   onDeliverError: (a, err) => ({ ok: false, error: `Codex rejected the message: ${err.message} (will retry)` }),

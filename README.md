@@ -31,9 +31,11 @@ Every harness gets the same MCP server with seven tools:
 | `send_message` | Send text to a session, to several (`"a, b"`), or to a `#channel`. An idle recipient starts a new turn with it; a busy one reads it between tool calls. Optional `reply_to` (threads), `expects_reply` (`open`/`once`/`none`), `files` (attachments), `notify_when_idle`. |
 | `watch_agent` | Get one `<crosstalk-event>` when a peer finishes its turn (`idle`) or ends (`exit`), so you don't have to poll. |
 | `channel` | Group rooms: `join`, `leave`, `list`, `history`. Late joiners can catch up on a room's history. |
-| `read_messages` | Pull fallback: fetch waiting messages, optionally blocking until one arrives. |
+| `read_messages` | Pull fallback: fetch messages that are already waiting. It doesn't block in a session that a message can wake, because the reply arrives there by itself. One-shot runs (`claude -p`, `codex exec`, `agy -p`) can wait with `wait_seconds`. |
 | `whoami` | This session's address. `set_name` picks a nicer one; `set_note` tells peers your role ("reviewer; owns docs/"). |
 | `run_command` | Run a slash command (`/compact`, `/usage`, `/mcp`, `/model …`) in another session's terminal window, as if you typed it there, and get back what that window shows. Off until you turn it on; see [Run commands in other windows](#run-commands-in-other-windows). |
+
+**Order.** Messages are read in the order they were sent. A quiet message (an FYI, for example) doesn't wake an idle session, but the next normal message brings it along, oldest first, in the same turn.
 
 **Built-in loop protection:**
 
@@ -59,7 +61,7 @@ Everything below uses documented or first-party mechanisms of that harness:
 | **Claude Code** | The MCP server reads `CLAUDE_CODE_SESSION_ID` from its env | The MCP server (a child of the session) posts to the session's own [messaging socket](https://code.claude.com/docs/en/cross-session-messaging) with `CLAUDE_CODE_MESSAGING_TOKEN` | ✅ |
 | **Antigravity** (`agy`) | `SessionStart` / `PreInvocation` / `Stop` [hooks](https://antigravity.google/docs/hooks/) receive the conversation id | `agentapi send-message` (Antigravity's first-party CLI) to the session's own language server; the hooks also inject at turn boundaries (`injectSteps`, `Stop → continue`) | ✅ after a one-time `agy-attach` (see below) |
 | **OpenCode** | A global plugin sees `session.*` events | The plugin prompts the session in-process: OpenCode 2's `session.prompt` (steering into a busy turn), OpenCode 1's `client.session.promptAsync` | ✅ |
-| **Codex** | `SessionStart` / `Stop` hooks, and every tool call's `_meta.thread_id` | `codex queue --thread <id>` (first-party command); a thread already waiting in `read_messages` gets the message there instead | ✅ |
+| **Codex** | `SessionStart` / `Stop` hooks, and every tool call's `_meta.thread_id` | `codex queue --thread <id>` (first-party command) | ✅ |
 
 **About Antigravity's `agy-attach`.** Antigravity gives its `agentapi` credentials only to shells its agent runs, and to sidecars. Sidecars exist only in the Antigravity desktop app, not in the `agy` CLI. So on a session's first turn, the crosstalk hook asks the agent to run `crosstalk agy-attach` once. That command records the session's local `agentapi` address in `~/.crosstalk`. From then on, a message wakes the session even while it is idle. If the session is not attached yet, messages arrive at its next turn through the hooks. The sidecar is still installed for the desktop app, where it handles delivery itself.
 

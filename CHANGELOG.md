@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.1
+- **Messages are read in the order they were sent.** A normal message used to overtake a quiet one sent before it, so a session could read the follow-up first and the earlier note after it. Now a message that starts a turn takes the waiting quiet mail along, oldest first, in one turn. This was wrong in every harness: Antigravity, Codex, OpenCode and Claude Code. A message that is retried after a failed delivery keeps its place too.
+- **Agents no longer hang waiting for a reply.** `read_messages` with `wait_seconds` could block for up to 10 minutes. In Claude Code the reply was pushed into the session in the meantime, where it stayed unseen until the call timed out. `read_messages` now returns at once in any session that a message can wake, and says so. `send_message`, `watch_agent` and the server instructions tell agents to carry on or end their turn instead of waiting.
+- One-shot runs (`claude -p`, `codex exec`, `agy -p`) exit when their turn ends, so they can still wait. In `claude -p` the waiting call now gets the message itself.
+- Several messages waiting for a Codex or Antigravity session now arrive as one turn instead of one turn each.
+- The Antigravity desktop sidecar no longer starts a turn for quiet mail.
+- For adapter authors: `deliver(agent, msgs, ctx)` really gets the whole batch now, as the template already said.
+
 ## 0.9.0
 - **Run commands in other windows (`run_command`, `crosstalk run`).** A new MCP tool types a slash command (`/compact`, `/usage`, `/status`, `/mcp`, `/model …`) into another session's terminal window, as if you typed it there, and reads that window's screen back. So "check /usage in the Gemini window" returns the answer to the session you asked. Messages can't do this, because every harness treats a command inside a message as plain text. `keys` presses keys there, such as Esc to close a menu or Enter to pick an item. With neither a command nor keys, it just returns the screen. From a terminal: `crosstalk run <to> /cmd`, `crosstalk keys <to> esc` and `crosstalk screen <to>`.
   - **Codex** `/compact` runs through the Codex app-server by thread id (`thread/compact/start`), with no typing. Other Codex commands are typed into the thread's window. Without a known window, `/status` and `/mcp` are answered by the app-server.

@@ -60,17 +60,23 @@ export function noticeFull(msg, { max = 4000 } = {}) {
   return `${head}:\n${body.split('\n').map((l) => `   ${l}`).join('\n')}`;
 }
 
-/** The notice line for a prompt that arrived as a raw crosstalk envelope (Codex's `codex queue`), or null. */
-export function noticeFromEnvelope(text) {
-  // Only a prompt that IS a crosstalk delivery: the envelope at the very start,
-  // with a valid id, followed by crosstalk's own note. A prompt that merely
-  // quotes one (a pasted log, a README example) doesn't count.
-  const m = /^\s*<crosstalk-(message|event)( [^>]*)>\r?\n([\s\S]*?)\r?\n<\/crosstalk-\1>\r?\n\((?:This message|Sent from a terminal|Notification from crosstalk)/.exec(String(text || ''));
-  if (!m) return null;
-  const at = (k) => (new RegExp(` ${k}="([^"]*)"`).exec(m[2]) || [])[1];
-  if (m[1] === 'event') return noticeLine({ kind: 'event', text: m[3] });
-  if (!at('from') || !/^msg-[a-z0-9]+-[a-f0-9]+$/.test(at('id') || '')) return null;
-  return noticeLine({ from: { name: at('from') }, channel: at('channel'), priority: at('priority'), text: m[3] });
+/** The notice lines for a prompt that arrived as raw crosstalk envelopes (Codex's `codex queue`), one per message. */
+export function noticesFromPrompt(text) {
+  // Only a prompt that IS a crosstalk delivery: envelopes from the very start,
+  // each with a valid id and followed by crosstalk's own note. A prompt that
+  // merely quotes one (a pasted log, a README example) doesn't count.
+  const envelope = /^\s*<crosstalk-(message|event)( [^>]*)>\r?\n([\s\S]*?)\r?\n<\/crosstalk-\1>\r?\n\((?:This message|Sent from a terminal|Notification from crosstalk)[^\r\n]*/;
+  const lines = [];
+  let rest = String(text || '');
+  for (let m = envelope.exec(rest); m; m = envelope.exec(rest)) {
+    const attrs = m[2];
+    const at = (k) => (new RegExp(` ${k}="([^"]*)"`).exec(attrs) || [])[1];
+    if (m[1] === 'event') lines.push(noticeLine({ kind: 'event', text: m[3] }));
+    else if (!at('from') || !/^msg-[a-z0-9]+-[a-f0-9]+$/.test(at('id') || '')) break;
+    else lines.push(noticeLine({ from: { name: at('from') }, channel: at('channel'), priority: at('priority'), text: m[3] }));
+    rest = rest.slice(m[0].length);
+  }
+  return lines;
 }
 
 /**

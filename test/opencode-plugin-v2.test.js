@@ -117,7 +117,7 @@ test('before the first session: quiet waits, then rides along in a session cross
   const p = A.calls[1];
   assert.equal(p.sessionID, 'ses_v2alpha1');
   assert.equal(p.delivery, 'steer');
-  assert.ok(p.text.indexOf('WAKE-ONE') < p.text.indexOf('QUIET-ONE'), 'one prompt, wake mail first, quiet rides along');
+  assert.ok(p.text.indexOf('QUIET-ONE') < p.text.indexOf('WAKE-ONE'), 'one prompt, in the order sent, quiet rides along');
   assert.match(p.text, /WAKE-ONE-B/);
   assert.equal(p.metadata.crosstalk.ids.length, 3);
   assert.equal(p.metadata.crosstalk.notice.split('\n').length, 3, 'one notice line per message');
@@ -145,7 +145,7 @@ test('after the session exists: quiet waits while idle, rides along with the nex
   assert.ok(await waitFor(() => A.calls.some((c) => c.kind === 'prompt')));
   const prompts = A.calls.filter((c) => c.kind === 'prompt');
   assert.equal(prompts.length, 1, 'one prompt for both');
-  assert.ok(prompts[0].text.indexOf('WAKE-TWO') < prompts[0].text.indexOf('QUIET-TWO'));
+  assert.ok(prompts[0].text.indexOf('QUIET-TWO') < prompts[0].text.indexOf('WAKE-TWO'), 'sent first, read first');
   assert.ok(!prompts[0].metadata.crosstalk.show, 'an existing session is not switched to');
 });
 

@@ -392,16 +392,18 @@ test('Claude delivery uses the shape Claude Code shows as "Message from @name"',
 
 test('arrivals are visible: notice lines, agy PreInvocation display steps, codex systemMessage', async () => {
   const { spawnSync } = await import('node:child_process');
-  const { noticeLine, noticeFromEnvelope, render } = await import('../src/deliver.js');
+  const { noticeLine, noticesFromPrompt, render } = await import('../src/deliver.js');
   const msg = { id: 'msg-vis001-abcdef', ts: Date.now(), from: { id: 'claude-x', name: 'proj@claude', harness: 'claude' }, text: 'Please   review\nthe diff', expectsReply: 'once' };
   assert.equal(noticeLine(msg), '📨 crosstalk · message from proj@claude: Please review the diff');
   assert.equal(noticeLine({ ...msg, priority: 'quiet', channel: '#dev' }), '📨 crosstalk · message from proj@claude in #dev (quiet): Please review the diff');
-  assert.equal(noticeFromEnvelope(render(msg)), noticeLine(msg), 'a codex-queue prompt is recognised');
-  assert.equal(noticeFromEnvelope(`look at this log:\n${render(msg)}`), null, 'a prompt that only quotes an envelope is not an arrival');
-  assert.equal(noticeFromEnvelope(render({ ...msg, id: 'not-an-id' })), null, 'needs a real message id');
+  assert.deepEqual(noticesFromPrompt(render(msg)), [noticeLine(msg)], 'a codex-queue prompt is recognised');
+  const second = { ...msg, id: 'msg-second01-abcdef', priority: 'quiet', text: 'and one more thing' };
+  assert.deepEqual(noticesFromPrompt(`${render(second)}\n\n${render(msg)}`), [noticeLine(second), noticeLine(msg)], 'one line per message in a batch');
+  assert.deepEqual(noticesFromPrompt(`look at this log:\n${render(msg)}`), [], 'a prompt that only quotes an envelope is not an arrival');
+  assert.deepEqual(noticesFromPrompt(render({ ...msg, id: 'not-an-id' })), [], 'needs a real message id');
   const ev = { id: 'evt-vis001-abcdef', ts: Date.now(), kind: 'event', event: { type: 'idle', agent: 'proj@agy' }, text: 'proj@agy finished its turn.', from: { name: 'crosstalk', harness: 'cli' } };
-  assert.equal(noticeFromEnvelope(render(ev)), '📨 crosstalk · proj@agy finished its turn.', 'watch events too');
-  assert.equal(noticeFromEnvelope('just a normal prompt'), null);
+  assert.deepEqual(noticesFromPrompt(render(ev)), ['📨 crosstalk · proj@agy finished its turn.'], 'watch events too');
+  assert.deepEqual(noticesFromPrompt('just a normal prompt'), []);
 
   const hook = (target, input) => {
     const r = spawnSync(process.execPath, [path.resolve('bin/crosstalk.js'), 'hook', target], { input: JSON.stringify(input), encoding: 'utf8', env: process.env, timeout: 20000 });
@@ -452,7 +454,7 @@ test('agentapi delivery leaves its notice before sending, and takes it back if t
   const ctx = { render, readSecret: () => ({ ls: 'localhost:1', csrf: 'x', exe: process.execPath + '-does-not-exist' }), isAlive: () => true,
     notice: (id, m) => { const f = store.addNotice(id, 'n'); files.push(f); return f; }, dropNotice: store.dropNotice };
   const a = { id: 'agy-notice-test', sessionId: 'feed0004', receiver: { kind: 'agy-agentapi', pid: alive } };
-  await assert.rejects(agy.deliver(a, { id: 'msg-n1-abcdef', ts: Date.now(), from: { name: 'x@claude', harness: 'claude' }, text: 'hi' }, ctx));
+  await assert.rejects(agy.deliver(a, [{ id: 'msg-n1-abcdef', ts: Date.now(), from: { name: 'x@claude', harness: 'claude' }, text: 'hi' }], ctx));
   assert.equal(files.length, 1, 'the notice was written before the send');
   assert.equal(fs.existsSync(files[0]), false, 'and removed when the send failed');
   store.addNotice('agy-notice-test', 'left over');

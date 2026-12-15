@@ -65,7 +65,7 @@ test('before the first session: quiet waits, then rides along in a session cross
   assert.equal(calls[2].id, 'ses_test1', 'the TUI is switched to the new session');
   const all = prompt.texts.join('\n');
   assert.equal(prompt.texts.length, 3, 'one prompt: both wake messages and the quiet one');
-  assert.ok(all.indexOf('WAKE-ONE') < all.indexOf('QUIET-ONE'), 'wake mail first, quiet mail rides along');
+  assert.ok(all.indexOf('QUIET-ONE') < all.indexOf('WAKE-ONE'), 'quiet mail rides along, in the order it was sent');
   assert.match(all, /WAKE-ONE-B/);
   assert.equal(registry.getAgent(provId), null, 'provisional identity adopted by the new session');
   assert.deepEqual(store.pending(provId), [], 'nothing left behind');
@@ -88,8 +88,8 @@ test('after the session exists: quiet waits while idle, rides along with the nex
   assert.equal(prompts.length, 1, 'one prompt for both');
   assert.equal(prompts[0].id, 'ses_test1');
   assert.equal(prompts[0].texts.length, 2);
-  assert.match(prompts[0].texts[0], /WAKE-TWO/);
-  assert.match(prompts[0].texts[1], /QUIET-TWO/);
+  assert.match(prompts[0].texts[0], /QUIET-TWO/, 'sent first, read first');
+  assert.match(prompts[0].texts[1], /WAKE-TWO/);
 });
 
 test('busy session: quiet mail goes in between steps', async () => {

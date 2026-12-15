@@ -3,7 +3,7 @@
 // gives sidecars the agentapi credentials, so this is what lets a message wake
 // an idle Antigravity conversation instantly.
 import { liveAgents, register } from './registry.js';
-import { addNotice, dropNotice, claim, requeue, watchInboxes, log, markDelivered } from './store.js';
+import { addNotice, dropNotice, claim, requeueBatch, watchInboxes, log, markDelivered } from './store.js';
 import { findHarnessAncestor, isAlive } from './proc.js';
 import { render, noticeFull } from './deliver.js';
 import { sendToAntigravity, agentapiAvailable } from './adapters/antigravity.js';
@@ -28,7 +28,9 @@ export async function runAgySidecar() {
         if (!a.receiver || a.receiver.pid !== process.pid || a.receiver.stale) {
           register({ harness: 'antigravity', sessionId: a.sessionId, receiver: { kind: 'agy-sidecar', pid: process.pid } });
         }
-        for (const m of claim(a.id)) {
+        // Quiet mail goes into a running turn, or along with wake mail; it never starts one.
+        const msgs = claim(a.id, { includeQuiet: a.status === 'busy' ? true : 'ride' });
+        for (const [i, m] of msgs.entries()) {
           try {
             const notice = addNotice(a.id, noticeFull(m)); // before the send: agy may start the turn first
             try { await sendToAntigravity(a.sessionId, render(m), `crosstalk: message from ${m.from.name}`); }
@@ -37,7 +39,8 @@ export async function runAgySidecar() {
             log('delivered', m.id, '->', a.name, 'via agentapi');
           } catch (e) {
             log('agentapi delivery failed', m.id, e.message);
-            requeue(a.id, m, e);
+            requeueBatch(a.id, m, msgs.slice(i + 1), e); // keep the order: nothing overtakes it
+            break;
           }
         }
       }
