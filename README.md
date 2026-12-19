@@ -63,7 +63,13 @@ Everything below uses documented or first-party mechanisms of that harness:
 | **OpenCode** | A global plugin sees `session.*` events | The plugin prompts the session in-process: OpenCode 2's `session.prompt` (steering into a busy turn), OpenCode 1's `client.session.promptAsync` | ✅ |
 | **Codex** | `SessionStart` / `Stop` hooks, and every tool call's `_meta.thread_id` | `codex queue --thread <id>` (first-party command) | ✅ |
 
-**About Antigravity's `agy-attach`.** Antigravity gives its `agentapi` credentials only to shells its agent runs, and to sidecars. Sidecars exist only in the Antigravity desktop app, not in the `agy` CLI. So on a session's first turn, the crosstalk hook asks the agent to run `crosstalk agy-attach` once. That command records the session's local `agentapi` address in `~/.crosstalk`. From then on, a message wakes the session even while it is idle. If the session is not attached yet, messages arrive at its next turn through the hooks. The sidecar is still installed for the desktop app, where it handles delivery itself.
+**About Antigravity's `agy-attach`.** Antigravity gives its `agentapi` credentials only to shells its agent runs, and to sidecars. Sidecars exist only in the Antigravity desktop app, not in the `agy` CLI. So crosstalk's hook asks the agent to run `crosstalk agy-attach` once. That command saves the session's local `agentapi` address and access token in `~/.crosstalk`. From then on, messages go straight in, even while the session is idle.
+
+- **When it asks.** On Windows, only when a message has actually arrived in that session, so a session that never uses crosstalk never sees the request. Until it attaches, the doorbell below wakes it. Where there is no doorbell (macOS, Linux, or `CROSSTALK_DOORBELL=0`), it asks on the first turn, because nothing else could wake the session.
+- **What you see.** The agent runs `node …/crosstalk.js agy-attach`. Antigravity labels the request as injected by a hook, so its thinking summary may call it an injection attempt. It is crosstalk: the hook is the `crosstalk` entry in `~/.gemini/config/hooks.json`.
+- **To turn it off,** set `CROSSTALK_AGY_ATTACH=0`.
+
+The sidecar is still installed for the desktop app, where it handles delivery itself.
 
 **Sessions that just started.** A session is reachable from the moment it opens, without waiting for its first prompt:
 
@@ -73,7 +79,8 @@ Everything below uses documented or first-party mechanisms of that harness:
 
 **The Antigravity doorbell (Windows).** An idle `agy` session that hasn't run `agy-attach` yet only reads its inbox when a turn starts. In that case crosstalk types one fixed line, `crosstalk: read mail`, into its window. The `PreInvocation` hook then injects the real message. The doorbell has these safeguards:
 
-- The line has no `y` or `n`, so it can't answer a confirmation prompt.
+- The line has no `y` or `n`, so it can't answer a confirmation prompt, and nothing is typed while a permission prompt is on screen.
+- If you have unsent text in that window's input line, crosstalk erases what it typed, leaves your draft alone and doesn't press Enter. The message then waits for the session's next turn.
 - It rings only when the session is idle, only in the `agy` CLI, and at most once a minute.
 - Once the agent attaches, delivery goes through `agentapi` and no doorbell is needed.
 - Set `CROSSTALK_DOORBELL=0` to turn it off.
@@ -208,7 +215,7 @@ How crosstalk lines up with that:
 - **It runs nothing in place of the harness.** Your Antigravity session is the official, unmodified `agy`, which you started yourself. crosstalk never spawns, wraps or proxies it, and never calls a model API.
 - **It plugs in only through the listed mechanisms:** an MCP server, hooks, a sidecar for the desktop app, and Antigravity's own `agentapi` CLI.
 - **It never touches OAuth tokens or account entitlements.** The one Antigravity value it stores is from `agy-attach`: the session's local `agentapi` address and its per-session local token (`ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN`). These are kept in `~/.crosstalk/secrets/` and passed back only to the official `agy agentapi send-message`, so an idle session can be woken. They never leave your machine.
-- **If you want the most conservative setup,** tell your Antigravity agent not to run `agy-attach`, and set `CROSSTALK_DOORBELL=0`. crosstalk then only uses the hooks, so messages to an idle Antigravity session wait for its next turn.
+- **If you want the most conservative setup,** set `CROSSTALK_AGY_ATTACH=0` and `CROSSTALK_DOORBELL=0`. crosstalk then only uses the hooks, so messages to an idle Antigravity session wait for its next turn.
 
 crosstalk relies on each harness's documented extension points, and that line of reasoning applies to the others too (Claude Code's inbox socket, the OpenCode plugin API, `codex queue`). This is not legal advice, and crosstalk is not affiliated with or endorsed by Google, Anthropic, OpenAI or OpenCode. Read the current terms of each service you use. They change, and the wording quoted above is from December 2026.
 

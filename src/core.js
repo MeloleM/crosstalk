@@ -8,12 +8,12 @@ import { threadFor, recordMessage, addWatcher, MAX_HOPS } from './threads.js';
 import { normalizeChannel, joinChannel, leaveChannel, channelMembers, listChannels, appendHistory, channelHistory } from './channels.js';
 import { harnessProcesses, isAlive, processName, commandLineOf } from './proc.js';
 import { render, noticeLine, noticeFull, typeIntoConsole } from './deliver.js';
+import { doorbellEnabled, ringWindow } from './window.js';
 import { ADAPTERS, adapterFor, harnessLabel } from './adapters/index.js';
 import { installedVersion, compareVersions } from './version.js';
 
 const MAX_MESSAGE = 200_000;
 const MSG_ID = /^(msg|evt)-[a-z0-9]{6,12}-[a-f0-9]{6,32}$/;
-const doorbellEnabled = () => process.platform === 'win32' && process.env.CROSSTALK_DOORBELL !== '0';
 
 /** Everything an adapter may consult about the world (adapters do no other I/O of their own). */
 /**
@@ -471,21 +471,8 @@ async function deliverTo(target, msg, waitSeconds) {
   //    one fixed line into its window to start one; its hook delivers the mail.
   if (ad && ad.doorbellFor && ad.doorbellFor(target, ctx)) {
     let s = await waitFor(1500, taken); // a hook already running may take it first
-    // Decide on fresh state (the snapshot may be stale, or a provisional identity
-    // may have been adopted meanwhile), and record the ring BEFORE typing so two
-    // concurrent senders can't both ring.
-    const fresh = getAgent(target.id);
-    const bell = fresh && ad.doorbellFor(fresh, adapterCtx());
-    let rang = false;
-    if (!taken(s) && bell && !(fresh.doorbellAt && Date.now() - fresh.doorbellAt < 60000)) {
-      register({ id: fresh.id, harness: fresh.harness, sessionId: fresh.sessionId, doorbellAt: Date.now() });
-      rang = true;
-      try {
-        await typeIntoConsole(fresh.pid, bell);
-        log('doorbell', fresh.name, `pid=${fresh.pid}`, msg.id);
-      } catch (e) { log('doorbell failed', fresh.name, e.message); }
-    }
-    if (!rang && !taken(s)) return { ok: true, delivered: false, how: 'queued; it arrives at its next turn (hooks)', target: target.name };
+    const ring = taken(s) ? null : await ringDoorbell(target.id);
+    if (!ring?.ok && !taken(s)) return { ok: true, delivered: false, how: `queued; it arrives at its next turn (hooks)${ring?.why ? `. Its window was not woken: ${ring.why}` : ''}`, target: target.name };
     s = await waitFor(Math.max(10, Math.min(60, waitSeconds)) * 1000, delivered);
     return delivered(s)
       ? { ok: true, delivered: true, how: 'doorbell rang its window; delivered by its hooks', target: target.name }
@@ -501,14 +488,43 @@ async function deliverTo(target, msg, waitSeconds) {
 }
 
 /**
+ * Ring a window's doorbell so its next turn picks up the mail. Decides on fresh
+ * state (the caller's may be stale, or a provisional identity may have been
+ * adopted meanwhile), and records the ring BEFORE typing so two processes can't
+ * both ring. onlyForNewMail: at most one ring per message, so a window that
+ * can't be woken now (the user is typing there) isn't typed into again and again.
+ * Returns null when there is nothing to ring, else { ok, why? }.
+ */
+async function ringDoorbell(agentId, { onlyForNewMail = false, minAgeMs = 0 } = {}) {
+  const a = getAgent(agentId);
+  const bell = a && adapterFor(a.harness)?.doorbellFor?.(a, adapterCtx());
+  if (!bell || (a.doorbellAt && Date.now() - a.doorbellAt < 60000)) return null;
+  const newest = pending(agentId, { readyOnly: true, quiet: false }).pop();
+  if (onlyForNewMail) {
+    if (!newest || newest === a.rungFor || Date.now() - (parseInt(newest, 10) || 0) < minAgeMs) return null;
+    if (!addressableAgents().some((x) => x.id === agentId)) return null; // not the conversation its window shows
+  }
+  register({ id: a.id, harness: a.harness, sessionId: a.sessionId, doorbellAt: Date.now(), rungFor: newest || null });
+  try {
+    const r = await ringWindow(a.pid, bell);
+    log(r.ok ? 'doorbell' : 'doorbell not rung', a.name, `pid=${a.pid}`, r.why || '');
+    return r;
+  } catch (e) {
+    log('doorbell failed', a.name, e.message);
+    return { ok: false, why: e.message };
+  }
+}
+
+/**
  * Push whatever is waiting for a session that has a direct path (Codex, or an
- * attached Antigravity session). Used by the resident pump in that harness's
- * MCP server for watcher events, retries and leftovers.
+ * attached Antigravity session), or ring the window of one that only has a
+ * doorbell. Used by the resident pump in that harness's MCP server for watcher
+ * events, retries and leftovers.
  */
 export async function pushPending(a, { minAgeMs = 0 } = {}) {
   const ad = adapterFor(a.harness);
   const ctx = adapterCtx();
-  if (!directPath(ad, a, ctx)) return null;
+  if (!directPath(ad, a, ctx)) { await ringDoorbell(a.id, { onlyForNewMail: true, minAgeMs }); return null; }
   const err = await deliverAll(a, ad, ctx, { minAgeMs });
   if (err && ad.onDeliverError) ad.onDeliverError(a, err, adapterApi);
   return err;

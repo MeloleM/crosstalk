@@ -11,7 +11,7 @@ import { resolve } from './registry.js';
 import { harnessProcesses, isAlive, processName } from './proc.js';
 import { addressableAgents } from './core.js';
 import { adapterFor } from './adapters/index.js';
-import { consoleSteps, keyName } from './window.js';
+import { consoleSteps, keyName, approvalOnScreen, typeOnEmptyLine } from './window.js';
 
 const CONFIG = path.join(HOME, 'config.json');
 
@@ -50,31 +50,6 @@ export function checkCommand(command) {
   if (/[\x00-\x1f\x7f]/.test(c)) return 'A command can\'t contain control characters.';
   if (BLOCKED.test(c)) return `${c.split(/\s/)[0]} is not allowed from another session: it changes that session's permissions or settings, signs it in or out, quits it, or reaches outside it (remote control, microphone, sharing, feedback, purchases). Ask your user to run it in that window themselves.`;
   return null;
-}
-
-// A permission/approval prompt on screen: never type into it or press keys at
-// it (that would approve another session's action), except Esc, which declines.
-const APPROVAL = [
-  /Do you want to (proceed|make this edit|create|allow|run|overwrite|delete|fetch|use)/i,
-  /don'?t ask again/i,
-  /Would you like to (run|make|apply|allow|grant|execute)/i,
-  /\bAllow (this|command|once|always|for this session|all)\b/i,
-  /\b(approve|accept)\b.{0,60}\b(deny|reject|decline)\b/i,
-  /\bpermission (required|request|needed)\b|\brequires? (your )?approval\b|\bwants to (run|edit|execute|access|write|read)\b/i,
-  /\[y\/n\]|\(y\/n\)|\by\/n\b/i,
-];
-export function approvalOnScreen(screen) {
-  const tail = String(screen || '').split('\n').slice(-25).join('\n');
-  return APPROVAL.some((re) => re.test(tail));
-}
-
-// The line the typed command landed on, minus prompt glyphs and box borders.
-const EDGE_L = /^[\s│┃|║>›❯»▌▎▍▏*•·]+/;
-const EDGE_R = /[\s│┃|║▌▎▍▏]+$/;
-/** Did the command land alone in an empty input line (no unsent draft before it)? */
-export function landedClean(before, after, command) {
-  const seen = new Set(String(before || '').split('\n'));
-  return String(after || '').split('\n').some((line) => !seen.has(line) && line.replace(EDGE_L, '').replace(EDGE_R, '') === command);
 }
 
 const recent = new Map(); // target id -> timestamps
@@ -177,16 +152,13 @@ export async function runCommand({ from, to, command, keys, waitSeconds }) {
 
   const steps = [];
   if (command) {
-    // Type it, then check it landed alone in an empty input line before
-    // pressing Enter: if the user left a draft there, Enter would send it.
-    let typed;
-    try { [typed] = await consoleSteps(w.pid, [{ text: command }, { sleep: 350 }, { read: true }]); }
+    let t;
+    try { t = await typeOnEmptyLine(w.pid, command, before); }
     catch (e) { return { ok: false, error: `Typing into ${target.name}'s window failed: ${e.message}` }; }
-    if (!landedClean(before, typed, command)) {
-      try { await consoleSteps(w.pid, [...Array(command.length)].map(() => ({ key: 'backspace' }))); } catch {}
-      return { ok: false, error: `The command didn't land in an empty input line in ${target.name}'s window (it may have unsent text in its input, or a menu open), so it was erased again and not sent.`, screen: clip(typed) };
+    if (!t.clean) {
+      return { ok: false, error: `The command didn't land in an empty input line in ${target.name}'s window (it may have unsent text in its input, or a menu open), so it was erased again and not sent.`, screen: clip(t.screen) };
     }
-    steps.push({ key: 'enter' });
+    steps.push(...t.finish);
   }
   for (const k of keyList) steps.push({ key: k }, { sleep: 120 });
   steps.push({ sleep: wait }, { read: true });

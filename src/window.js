@@ -137,6 +137,68 @@ export function consoleSteps(pid, steps, { timeoutMs = 60000 } = {}) {
   });
 }
 
+// A permission/approval prompt on screen: never type into it or press keys at
+// it (that would approve another session's action), except Esc, which declines.
+const APPROVAL = [
+  /Do you want to (proceed|make this edit|create|allow|run|overwrite|delete|fetch|use)/i,
+  /don'?t ask again/i,
+  /Would you like to (run|make|apply|allow|grant|execute)/i,
+  /\bAllow (this|command|once|always|for this session|all)\b/i,
+  /\b(approve|accept)\b.{0,60}\b(deny|reject|decline)\b/i,
+  /\bpermission (required|request|needed)\b|\brequires? (your )?approval\b|\bwants to (run|edit|execute|access|write|read)\b/i,
+  /\[y\/n\]|\(y\/n\)|\by\/n\b/i,
+];
+export function approvalOnScreen(screen) {
+  const tail = String(screen || '').split('\n').slice(-25).join('\n');
+  return APPROVAL.some((re) => re.test(tail));
+}
+
+// The line the typed command landed on, minus prompt glyphs and box borders.
+const EDGE_L = /^[\s│┃|║>›❯»▌▎▍▏*•·]+/;
+const EDGE_R = /[\s│┃|║▌▎▍▏]+$/;
+/**
+ * Did `text` land alone in an empty input line (no unsent draft before it)?
+ * Counted against the screen before typing, so a line that was already there
+ * doesn't pass for the new one.
+ */
+export function landedClean(before, after, text) {
+  const count = (screen) => String(screen || '').split('\n').filter((l) => l.replace(EDGE_L, '').replace(EDGE_R, '') === text).length;
+  return count(after) > count(before);
+}
+
+/**
+ * Type one line into a window and check that it landed alone in an empty input
+ * line BEFORE Enter could send it: if the user left a draft there, Enter would
+ * send that too. All but the last character is typed for the check: the window's
+ * history may show the same line from last time (and scroll while a menu opens),
+ * but never the line cut short.
+ * Resolves to { clean: true, finish } where the `finish` steps type the rest
+ * and press Enter, or { clean: false, screen } with everything typed erased.
+ */
+export async function typeOnEmptyLine(pid, text, before) {
+  const head = text.slice(0, -1);
+  const [screen] = await consoleSteps(pid, [{ text: head }, { sleep: 350 }, { read: true }]);
+  // (The full text also counts: some windows preview the completion in place.)
+  if (landedClean(before, screen, head.trimEnd()) || landedClean(before, screen, text)) {
+    return { clean: true, finish: [{ text: text.slice(-1) }, { sleep: 350 }, { key: 'enter' }] };
+  }
+  try { await consoleSteps(pid, [...head].map(() => ({ key: 'backspace' }))); } catch {}
+  return { clean: false, screen };
+}
+
+/** May crosstalk type its doorbell line into idle windows? (Windows only; CROSSTALK_DOORBELL=0 turns it off.) */
+export const doorbellEnabled = () => process.platform === 'win32' && process.env.CROSSTALK_DOORBELL !== '0';
+
+/** Type the doorbell line and press Enter, unless that would touch a prompt or the user's draft. */
+export async function ringWindow(pid, line) {
+  const before = await readScreen(pid);
+  if (approvalOnScreen(before)) return { ok: false, why: 'its window is showing a permission prompt' };
+  const t = await typeOnEmptyLine(pid, line, before);
+  if (!t.clean) return { ok: false, why: 'its input line has unsent text, or a menu is open' };
+  await consoleSteps(pid, t.finish);
+  return { ok: true };
+}
+
 /** The visible screen of process `pid`'s console window, as text. */
 export async function readScreen(pid) {
   const [screen] = await consoleSteps(pid, [{ read: true }]);

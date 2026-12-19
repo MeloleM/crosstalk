@@ -406,7 +406,7 @@ test('arrivals are visible: notice lines, agy PreInvocation display steps, codex
   assert.deepEqual(noticesFromPrompt('just a normal prompt'), []);
 
   const hook = (target, input) => {
-    const r = spawnSync(process.execPath, [path.resolve('bin/crosstalk.js'), 'hook', target], { input: JSON.stringify(input), encoding: 'utf8', env: process.env, timeout: 20000 });
+    const r = spawnSync(process.execPath, [path.resolve('bin/crosstalk.js'), 'hook', target], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, CROSSTALK_AGY_ATTACH: '0' }, timeout: 20000 });
     return JSON.parse(r.stdout || '{}');
   };
   // Antigravity: an agentapi delivery left a notice; a hook-delivered message is waiting too.

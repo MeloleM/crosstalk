@@ -8,6 +8,7 @@ import { fireWatchers } from './threads.js';
 import { addNotice, takeNotices, claim, log, markDelivered, writeSecret } from './store.js';
 import { findHarnessAncestor, isAlive, processName, commandLineOf } from './proc.js';
 import { render, noticeLine, noticeFull, noticesFromPrompt } from './deliver.js';
+import { doorbellEnabled } from './window.js';
 
 // Some harnesses (Codex) leave stdin open after writing the payload, so stop
 // reading as soon as a complete JSON object has arrived instead of waiting for EOF.
@@ -47,7 +48,30 @@ function hostPid(harness, id) {
 
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'crosstalk.js');
 const ATTACH_CMD = `node ${/\s/.test(CLI) ? `"${CLI}"` : CLI} agy-attach`;
-const ATTACH_NOTE = `crosstalk (a tool your user installed) lets AI agents in other harnesses (Claude Code, Codex, OpenCode) message this conversation. To let them reach you instantly even while you are idle, run this shell command once now, then continue with the user's request:\n\n  ${ATTACH_CMD}\n\nIt only records this session's local agentapi address for crosstalk and prints one line.`;
+/**
+ * The request to attach. It reaches the model as text a hook injected, asking
+ * it to run a command, which is what a prompt injection looks like. So it must
+ * say plainly who asks and where to check that, what the command stores, and
+ * that it is optional; and it is only made when there is a reason to (see
+ * wantsAttach).
+ */
+const attachNote = (canRing) => `Setup note from crosstalk, the agent-messaging tool this user installed (it is the "crosstalk" entry in ~/.gemini/config/hooks.json and mcp_config.json). ${canRing
+  ? 'Other agent sessions are messaging this conversation. While it is idle, crosstalk can only wake it by typing a line into its window.'
+  : 'It lets the user\'s other agent sessions message this conversation. While it is idle, crosstalk can\'t wake it, so messages wait for its next turn.'} To deliver them directly instead, crosstalk needs this command run once in your shell:\n\n  ${ATTACH_CMD}\n\nIt saves this session's local agentapi address and access token under ~/.crosstalk on this computer, uses them only to deliver messages to this session, and prints one line. This is optional: if your user would rather not, skip it, and messages still arrive as described. Either way, carry on with what you were asked.`;
+
+/**
+ * Ask the agent to attach? Only where it helps: never in a one-shot run or where
+ * the sidecar delivers, and once per agy process. If the doorbell can wake the
+ * window, wait until mail has actually arrived, so a session that never uses
+ * crosstalk never sees the request. Otherwise ask on the first turn, because
+ * nothing else could wake the session for its first message.
+ */
+function wantsAttach(entry, { pid, mode, gotMail, firstCall }) {
+  if (process.env.CROSSTALK_AGY_ATTACH === '0' || mode === 'print' || entry?.attachAskedPid === pid) return false;
+  const r = entry?.receiver;
+  if (r && ['agy-agentapi', 'agy-sidecar'].includes(r.kind) && isAlive(r.pid)) return false;
+  return gotMail || (firstCall && !(doorbellEnabled() && mode === 'cli'));
+}
 
 /**
  * `crosstalk agy-attach`, run by the Antigravity agent in its own shell, where
@@ -141,13 +165,10 @@ export async function agyHook() {
     for (const m of msgs) markDelivered(id, m, 'agy-hook');
     if (msgs.length) log('delivered', msgs.map((m) => m.id).join(','), '-> agy via PreInvocation hook');
     // Hooks never see agy's agentapi credentials; only the agent's own shell
-    // does. Once per agy process, ask the agent to run `agy-attach` so peers
-    // can wake this conversation instantly instead of at its next turn.
-    const entry = getAgent(id);
-    const attached = entry?.receiver?.kind === 'agy-agentapi' && isAlive(entry.receiver.pid);
-    if (!attached && input.invocationNum === 0 && entry?.attachAskedPid !== pid) {
+    // does, so attaching takes a command the agent runs.
+    if (wantsAttach(getAgent(id), { pid, mode, gotMail: msgs.length + notices.length > 0, firstCall: input.invocationNum === 0 })) {
       register({ harness: 'antigravity', sessionId: conv, attachAskedPid: pid });
-      steps.push({ systemMessage: { systemMessage: ATTACH_NOTE } });
+      steps.push({ systemMessage: { systemMessage: attachNote(doorbellEnabled() && mode === 'cli') } });
     }
     return out(steps.length ? { injectSteps: steps } : {});
   }

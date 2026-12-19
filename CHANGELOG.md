@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.2
+From Gemini's feedback in a real session, where crosstalk's setup request looked like a prompt injection:
+- **No more surprise command in new Antigravity sessions.** crosstalk used to ask the agent to run `agy-attach` on the first turn of every session, even ones that never used crosstalk. On Windows it now asks only once a message has actually arrived. Where there is no doorbell to wake the session (macOS, Linux, `CROSSTALK_DOORBELL=0`), it still asks on the first turn.
+- **The request says what it is.** It names crosstalk and where its hook is configured, is marked optional, and no longer says "now". It also states what the command saves: the session's local `agentapi` address **and its access token**. The old text only mentioned the address.
+- **`CROSSTALK_AGY_ATTACH=0`** turns the request off.
+- **The doorbell no longer sends your draft.** It types on an empty input line only. If you have unsent text there, it erases its own line and leaves yours alone. It never types into a permission prompt. The sender is told why the window wasn't woken.
+- **"Peer finished" notices wake an idle Antigravity session that hasn't attached.** They used to wait for its next turn.
+- **`run_command`: the same command twice in a row works.** It was refused while the first one was still visible in the window's history.
+
 ## 0.9.1
 - **Messages are read in the order they were sent.** A normal message used to overtake a quiet one sent before it, so a session could read the follow-up first and the earlier note after it. Now a message that starts a turn takes the waiting quiet mail along, oldest first, in one turn. This was wrong in every harness: Antigravity, Codex, OpenCode and Claude Code. A message that is retried after a failed delivery keeps its place too.
 - **Agents no longer hang waiting for a reply.** `read_messages` with `wait_seconds` could block for up to 10 minutes. In Claude Code the reply was pushed into the session in the meantime, where it stayed unseen until the call timed out. `read_messages` now returns at once in any session that a message can wake, and says so. `send_message`, `watch_agent` and the server instructions tell agents to carry on or end their turn instead of waiting.
