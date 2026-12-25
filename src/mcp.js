@@ -3,7 +3,7 @@
 import readline from 'node:readline';
 import { register, forget, rename, makeId, getAgent, liveAgents, adoptProvisional } from './registry.js';
 import { findHarnessAncestor, commandLineOf, isAlive } from './proc.js';
-import { detectSelf, claudeSessionById } from './identity.js';
+import { detectSelf, claudeSessionById, startedByClaude, inClaudeSession } from './identity.js';
 import { listAgents, formatList, sendMessage, readMessages, reachability, wakesOnMail, watchAgent, channelAction, pushPending, modelOf } from './core.js';
 import { claim, requeueBatch, watchInboxes, log, markDelivered } from './store.js';
 import { render, renderForClaude } from './deliver.js';
@@ -92,6 +92,7 @@ const TOOLS = [
 ];
 
 let self = null; // registry entry for the session this server serves
+let claudeReceiving = false;
 
 /** Codex sends the calling thread in every tool call's _meta. */
 function codexThreadFrom(meta) {
@@ -103,6 +104,12 @@ function codexThreadFrom(meta) {
 }
 
 function ensureSelf(meta) {
+  // OpenCode 2 names the calling session in every tool call's _meta. One server
+  // serves all sessions of a folder, so don't guess when told. (A subagent's
+  // session isn't registered: it counts as the folder's current one, below.)
+  const opencode = meta?.['ai.opencode/sessionID'];
+  const caller = typeof opencode === 'string' ? getAgent(makeId('opencode', opencode)) : null;
+  if (caller) { self = caller; return self; }
   const codex = codexThreadFrom(meta);
   if (codex) {
     const existing = getAgent(makeId('codex', codex.thread));
@@ -117,6 +124,7 @@ function ensureSelf(meta) {
     const receiver = process.env.CLAUDE_CODE_MESSAGING_SOCKET
       ? { kind: 'claude-pipe', pid: process.pid } : { kind: 'inbox', pid: process.pid };
     self = register({ harness: 'claude', sessionId: d.sessionId, pid: d.pid, cwd: d.cwd, receiver, claudeName: d.claudeName, runtimeVersion: VERSION });
+    if (!claudeReceiving) { claudeReceiving = true; startClaudeReceiver(); }
     return self;
   }
   if (d.entry) { self = d.entry; return self; }
@@ -169,6 +177,10 @@ function startClaudeReceiver() {
   poll.unref?.();
 }
 
+function startClaude() {
+  try { ensureSelf(); } catch (e) { log('claude init failed', e.message); }
+}
+
 // ---------------------------------------------------------------- Antigravity startup
 // agy starts its MCP servers when the window opens, long before the first turn
 // fires a hook. Register right away so a freshly (re)started session is already
@@ -181,6 +193,8 @@ function runEarlyRegistration() {
   if (earlyDone) return;
   earlyDone = true;
   clearTimeout(earlyTimer);
+  // Started by Claude Code through a wrapper, so the quick check didn't tell.
+  if (inClaudeSession()) return startClaude();
   try { registerAntigravityEarly(); } catch (e) { log('early register failed', e.message); }
   try { startPump(); } catch (e) { log('pump start failed', e.message); }
 }
@@ -305,7 +319,7 @@ async function handle(req) {
         break;
       }
       case 'notifications/initialized':
-        if (!process.env.CLAUDE_CODE_SESSION_ID) setTimeout(runEarlyRegistration, 200);
+        if (!claudeReceiving) setTimeout(runEarlyRegistration, 200);
         return;
       case 'ping': result = {}; break;
       case 'tools/list': result = { tools: TOOLS }; break;
@@ -333,7 +347,8 @@ async function handle(req) {
 }
 
 export function runMcpServer() {
-  log('mcp start', `ppid=${process.ppid}`, process.env.CLAUDE_CODE_SESSION_ID ? 'claude' : '');
+  const claude = startedByClaude();
+  log('mcp start', `ppid=${process.ppid}`, claude ? 'claude' : '');
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
     if (!line.trim()) return;
@@ -350,8 +365,8 @@ export function runMcpServer() {
   });
   // Claude Code tells us exactly which session we serve, so register and start
   // receiving immediately. Other harnesses register through their hook/plugin.
-  if (process.env.CLAUDE_CODE_SESSION_ID) {
-    setTimeout(() => { try { ensureSelf(); startClaudeReceiver(); } catch (e) { log('claude init failed', e.message); } }, 50);
+  if (claude) {
+    setTimeout(startClaude, 50);
   } else {
     // The process scan behind this blocks for a second or two, so let the
     // initialize/tools handshake finish first (see the 'initialized' handler).

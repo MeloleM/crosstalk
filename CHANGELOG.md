@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.3
+- **A message is always signed by the session that sent it.** An OpenCode reply could arrive signed by an unrelated Claude Code session, with the wrong harness label. OpenCode 2 runs one background server for all its windows. If that server was first started from a Claude Code session's shell, it inherited that session's identity from the environment and passed it on to every crosstalk server it ran. crosstalk now accepts a Claude identity only if that Claude session is what started it, and drops an inherited one. The same applies to Codex's shared server and to an `agy` window started that way.
+- **Two OpenCode 2 sessions in one folder are told apart.** crosstalk now uses the session id that OpenCode sends with each tool call, instead of assuming the most recently active session.
+
 ## 0.9.2
 From Gemini's feedback in a real session, where crosstalk's setup request looked like a prompt injection:
 - **No more surprise command in new Antigravity sessions.** crosstalk used to ask the agent to run `agy-attach` on the first turn of every session, even ones that never used crosstalk. On Windows it now asks only once a message has actually arrived. Where there is no doorbell to wake the session (macOS, Linux, `CROSSTALK_DOORBELL=0`), it still asks on the first turn.

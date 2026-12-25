@@ -3,10 +3,52 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { liveAgents } from './registry.js';
-import { findHarnessAncestor, isAlive } from './proc.js';
+import { ancestors, findHarnessAncestor, isAlive, processTable } from './proc.js';
+import { log } from './store.js';
 
 export { claudeSessions, claudeSessionById } from './adapters/claude.js';
 import { claudeSessionById } from './adapters/claude.js';
+
+// What Claude Code puts in the environment of the processes it starts. Whatever
+// those start inherits it too: an OpenCode server, Codex daemon or agy window
+// first launched from a Claude session's shell hands it on to every MCP server
+// it runs, for as long as it lives.
+const CLAUDE_ENV = ['CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN'];
+
+/** Did the Claude session named in the environment start this process directly? Cheap: no process scan. */
+export function startedByClaude() {
+  const id = process.env.CLAUDE_CODE_SESSION_ID;
+  return Boolean(id) && claudeSessionById(id)?.pid === process.ppid;
+}
+
+let settled = false;
+/**
+ * Does this process really belong to the Claude session named in its
+ * environment? If not, drop those variables, so that nothing here signs, reads
+ * or posts as that session. May scan the process list (a second or two) the
+ * first time.
+ */
+export function inClaudeSession() {
+  const id = process.env.CLAUDE_CODE_SESSION_ID;
+  if (!id) return false;
+  if (settled || startedByClaude()) return true;
+  // No process list, no verdict: a wrong name is worse than none. Asked again next time.
+  if (!processTable().size) return false;
+  const session = claudeSessionById(id);
+  const nearest = findHarnessAncestor();
+  // The harness we run in is the nearest one above us. If that is Claude Code,
+  // it must be the named session, when its process is known.
+  const ours = nearest
+    ? nearest.harness === 'claude' && (!session || ancestors().some((p) => p.pid === session.pid))
+    : !session || ancestors().some((p) => p.pid === session.pid);
+  if (!ours) {
+    log('ignoring an inherited Claude session', id, `this process runs under ${nearest ? `${nearest.harness} (pid ${nearest.pid})` : 'something else'}`);
+    for (const k of CLAUDE_ENV) delete process.env[k];
+    return false;
+  }
+  settled = true;
+  return true;
+}
 
 /**
  * Identify the session this process serves.
@@ -14,7 +56,7 @@ import { claudeSessionById } from './adapters/claude.js';
  * entry once one exists.
  */
 export function detectSelf() {
-  if (process.env.CLAUDE_CODE_SESSION_ID) {
+  if (inClaudeSession()) {
     const sessionId = process.env.CLAUDE_CODE_SESSION_ID;
     const info = claudeSessionById(sessionId);
     const pid = info?.pid || findHarnessAncestor()?.pid || process.ppid;

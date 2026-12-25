@@ -92,6 +92,7 @@ test('doorbell and commands against a live window: drafts are safe, repeats work
   // First message: the doorbell starts a turn; message and attach request arrive together.
   const one = await send('FIRST');
   assert.equal(one.delivered, true, JSON.stringify(one));
+  assert.ok(await until(() => lines().length === 1), 'the window logs the turn just after its hook takes the mail');
   assert.equal(lines()[0].line, 'crosstalk: read mail');
   assert.equal(attachSteps(lines()[0].steps).length, 1);
 
